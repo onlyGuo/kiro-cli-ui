@@ -1,0 +1,46 @@
+{
+  "name": "super-claude",
+  "productName": "Super Claude",
+  "version": "0.1.0",
+  "description": "A desktop GUI for Kiro CLI built on the Agent Client Protocol",
+  "main": "out/main/index.js",
+  "type": "module",
+  "license": "MIT",
+  "scripts": {
+    "dev": "electron-vite dev",
+    "build": "electron-vite build",
+    "start": "electron-vite preview",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "node --test test/*.test.ts",
+    "dist": "electron-vite build && electron-builder",
+    "postinstall": "node scripts/postinstall.mjs",
+    "dev:mock": "KIRO_CLI_PATH=$PWD/scripts/mock-kiro-cli.mjs electron-vite dev",
+    "e2e": "electron-vite build && node scripts/e2e.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "electron": "^45.8.0",
+    "electron-builder": "^26.18.0",
+    "electron-vite": "^6.0.0",
+    "playwright-core": "^1.66.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.4"
+  },
+  "dependencies": {
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0",
+    "diff": "^9.0.0",
+    "highlight.js": "^11.13.0",
+    "lucide-react": "^1.93.0",
+    "node-pty": "^1.1.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-markdown": "^10.1.0",
+    "rehype-highlight": "^7.0.2",
+    "remark-gfm": "^4.0.1",
+    "zustand": "^5.1.0"
+  }
+}

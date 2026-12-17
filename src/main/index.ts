@@ -1,0 +1,336 @@
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, shell, type MenuItemConstructorOptions } from 'electron'
+import { writeFileSync, existsSync } from 'node:fs'
+import { isAbsolute, join } from 'node:path'
+import type { AcpEvent, ConnectOptions, MenuAction, Prefs, PtySpawnOptions, RpcError, RpcResult } from '../shared/ipc'
+import { AcpConnection } from './acp'
+import { cliInfo, loadShellPath, runCli } from './cli'
+import { globalKiroDir, kiroTree, listWorkspaceFiles, readKiroFile, writeKiroFile, assertAllowed } from './files'
+import { getPrefs, setPrefs } from './prefs'
+import { killAllPty, killPty, resizePty, spawnPty, writePty } from './pty'
+
+// Lets tests run against an isolated profile.
+if (process.env.SUPER_CLAUDE_USER_DATA) app.setPath('userData', process.env.SUPER_CLAUDE_USER_DATA)
+
+let win: BrowserWindow | null = null
+const conns = new Map<string, AcpConnection>()
+
+// Packaged builds get their icon from the app bundle. This path is for dev runs.
+const iconPath = join(app.getAppPath(), 'resources', 'icon.png')
+const devIcon = existsSync(iconPath) ? iconPath : undefined
+
+function send(channel: string, payload: unknown) {
+  if (win && !win.isDestroyed()) win.webContents.send(channel, payload)
+}
+
+function createWindow() {
+  const prefs = getPrefs()
+  nativeTheme.themeSource = prefs.theme
+  win = new BrowserWindow({
+    width: 1320,
+    height: 860,
+    minWidth: 880,
+    minHeight: 560,
+    show: false,
+    title: 'Super Claude',
+    icon: devIcon,
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#111113' : '#ffffff',
+    titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
+    trafficLightPosition: { x: 16, y: 16 },
+    webPreferences: {
+      preload: join(import.meta.dirname, '../preload/index.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      spellcheck: false
+    }
+  })
+  win.once('ready-to-show', () => win?.show())
+
+  // The renderer is local code only: never navigate it or open child windows.
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\//.test(url)) shell.openExternal(url)
+    return { action: 'deny' }
+  })
+  win.webContents.on('will-navigate', (e, url) => {
+    if (url !== win?.webContents.getURL()) e.preventDefault()
+  })
+  // A reload drops renderer state, so drop the agent processes it owned.
+  win.webContents.on('did-start-loading', () => closeAll())
+
+  if (process.env.ELECTRON_RENDERER_URL) win.loadURL(process.env.ELECTRON_RENDERER_URL)
+  else win.loadFile(join(import.meta.dirname, '../renderer/index.html'))
+}
+
+function closeAll() {
+  for (const c of conns.values()) c.close()
+  conns.clear()
+  killAllPty()
+}
+
+function menuAction(action: MenuAction) {
+  return () => send('menu', action)
+}
+
+const MENU_ZH: Record<string, string> = {
+  'About Super Claude': '关于 Super Claude',
+  Services: '服务',
+  'Hide Super Claude': '隐藏 Super Claude',
+  'Hide Others': '隐藏其他',
+  'Show All': '全部显示',
+  'Quit Super Claude': '退出 Super Claude',
+  File: '文件',
+  'New Chat': '新对话',
+  'Open Workspace…': '打开工作区…',
+  'Settings…': '设置…',
+  Close: '关闭',
+  Quit: '退出',
+  Edit: '编辑',
+  Undo: '撤销',
+  Redo: '重做',
+  Cut: '剪切',
+  Copy: '复制',
+  Paste: '粘贴',
+  'Select All': '全选',
+  View: '视图',
+  'Command Palette': '命令面板',
+  'Toggle Sidebar': '显示/隐藏侧边栏',
+  Reload: '重新加载',
+  'Toggle Developer Tools': '开发者工具',
+  'Actual Size': '实际大小',
+  'Zoom In': '放大',
+  'Zoom Out': '缩小',
+  'Toggle Full Screen': '切换全屏',
+  Window: '窗口',
+  Minimize: '最小化',
+  Zoom: '缩放',
+  Help: '帮助',
+  'Kiro CLI Documentation': 'Kiro CLI 文档',
+  'Slash Commands Reference': '斜杠命令参考'
+}
+
+function menuLang(): 'zh' | 'en' {
+  const l = getPrefs().language
+  if (l === 'zh' || l === 'en') return l
+  return app.getLocale().toLowerCase().startsWith('zh') ? 'zh' : 'en'
+}
+
+function buildMenu() {
+  const isMac = process.platform === 'darwin'
+  const zh = menuLang() === 'zh'
+  const L = (s: string) => (zh ? MENU_ZH[s] ?? s : s)
+  const template: MenuItemConstructorOptions[] = [
+    ...(isMac
+      ? [
+          {
+            label: app.name,
+            submenu: [
+              { role: 'about' as const, label: L('About Super Claude') },
+              { type: 'separator' as const },
+              { role: 'services' as const, label: L('Services') },
+              { type: 'separator' as const },
+              { role: 'hide' as const, label: L('Hide Super Claude') },
+              { role: 'hideOthers' as const, label: L('Hide Others') },
+              { role: 'unhide' as const, label: L('Show All') },
+              { type: 'separator' as const },
+              { role: 'quit' as const, label: L('Quit Super Claude') }
+            ]
+          }
+        ]
+      : []),
+    {
+      label: L('File'),
+      submenu: [
+        { label: L('New Chat'), accelerator: 'CmdOrCtrl+N', click: menuAction('new-chat') },
+        { label: L('Open Workspace…'), accelerator: 'CmdOrCtrl+O', click: menuAction('open-workspace') },
+        { type: 'separator' },
+        { label: L('Settings…'), accelerator: 'CmdOrCtrl+,', click: menuAction('settings') },
+        { type: 'separator' },
+        isMac ? { role: 'close', label: L('Close') } : { role: 'quit', label: L('Quit') }
+      ]
+    },
+    {
+      label: L('Edit'),
+      submenu: [
+        { role: 'undo', label: L('Undo') },
+        { role: 'redo', label: L('Redo') },
+        { type: 'separator' },
+        { role: 'cut', label: L('Cut') },
+        { role: 'copy', label: L('Copy') },
+        { role: 'paste', label: L('Paste') },
+        { role: 'selectAll', label: L('Select All') }
+      ]
+    },
+    {
+      label: L('View'),
+      submenu: [
+        { label: L('Command Palette'), accelerator: 'CmdOrCtrl+K', click: menuAction('command-palette') },
+        { label: L('Toggle Sidebar'), accelerator: 'CmdOrCtrl+B', click: menuAction('toggle-sidebar') },
+        { type: 'separator' },
+        { role: 'reload', label: L('Reload') },
+        { role: 'toggleDevTools', label: L('Toggle Developer Tools') },
+        { type: 'separator' },
+        { role: 'resetZoom', label: L('Actual Size') },
+        { role: 'zoomIn', label: L('Zoom In') },
+        { role: 'zoomOut', label: L('Zoom Out') },
+        { type: 'separator' },
+        { role: 'togglefullscreen', label: L('Toggle Full Screen') }
+      ]
+    },
+    {
+      label: L('Window'),
+      submenu: [{ role: 'minimize', label: L('Minimize') }, ...(isMac ? [{ role: 'zoom' as const, label: L('Zoom') }] : []), { role: 'close', label: L('Close') }]
+    },
+    {
+      role: 'help',
+      label: L('Help'),
+      submenu: [
+        { label: L('Kiro CLI Documentation'), click: () => shell.openExternal('https://kiro.dev/docs/cli/') },
+        { label: L('Slash Commands Reference'), click: () => shell.openExternal('https://kiro.dev/docs/reference/slash-commands/') }
+      ]
+    }
+  ]
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template))
+}
+
+function rpcErr(e: unknown): RpcError {
+  return { code: -32603, message: e instanceof Error ? e.message : String(e) }
+}
+
+function registerIpc() {
+  // ---- ACP transport -------------------------------------------------------
+  ipcMain.handle('acp:connect', (_e, opts: ConnectOptions) => {
+    const conn = new AcpConnection(opts, (ev: AcpEvent) => {
+      if (ev.type === 'exit') conns.delete(ev.connId)
+      send('acp:event', ev)
+    })
+    conns.set(conn.id, conn)
+    return conn.id
+  })
+  // Responses travel on the event channel, after the notifications that
+  // preceded them on stdout. A separate invoke reply could overtake them.
+  ipcMain.on('acp:request', (_e, connId: string, token: number, method: string, params: unknown) => {
+    const reply = (r: RpcResult) => send('acp:event', { type: 'response', connId, token, ...r })
+    const c = conns.get(connId)
+    if (!c) return reply({ ok: false, error: { code: -32099, message: 'Not connected' } })
+    c.request(method, params, reply)
+  })
+  ipcMain.on('acp:notify', (_e, connId: string, method: string, params: unknown) => {
+    conns.get(connId)?.notify(method, params)
+  })
+  ipcMain.on('acp:respond', (_e, connId: string, id: number | string, result: unknown, error?: RpcError) => {
+    conns.get(connId)?.respond(id, result, error)
+  })
+  ipcMain.handle('acp:disconnect', (_e, connId: string) => {
+    conns.get(connId)?.close()
+    conns.delete(connId)
+  })
+  ipcMain.handle('acp:log', (_e, connId: string) => conns.get(connId)?.log ?? [])
+
+  // ---- CLI subcommands -----------------------------------------------------
+  ipcMain.handle('cli:info', () => cliInfo())
+  ipcMain.handle('cli:run', async (_e, args: string[], cwd?: string) => {
+    try {
+      return { ok: true, result: await runCli(args, cwd) }
+    } catch (e) {
+      return { ok: false, error: rpcErr(e) }
+    }
+  })
+
+  // ---- Preferences ---------------------------------------------------------
+  ipcMain.handle('prefs:get', () => getPrefs())
+  ipcMain.handle('prefs:set', (_e, patch: Partial<Prefs>) => {
+    const next = setPrefs(patch)
+    if (patch.theme) nativeTheme.themeSource = patch.theme
+    if (patch.language) buildMenu()
+    return next
+  })
+
+  // ---- Files ---------------------------------------------------------------
+  ipcMain.handle('fs:kiroTree', (_e, cwd: string | null) => ({
+    global: kiroTree(globalKiroDir()),
+    workspace: cwd ? kiroTree(join(cwd, '.kiro')) : null
+  }))
+  ipcMain.handle('fs:read', (_e, p: string) => {
+    try {
+      return { ok: true, result: readKiroFile(p) }
+    } catch (e) {
+      return { ok: false, error: rpcErr(e) }
+    }
+  })
+  ipcMain.handle('fs:write', (_e, p: string, content: string) => {
+    try {
+      writeKiroFile(p, String(content))
+      return { ok: true, result: null }
+    } catch (e) {
+      return { ok: false, error: rpcErr(e) }
+    }
+  })
+  ipcMain.handle('fs:trash', async (_e, p: string) => {
+    try {
+      await shell.trashItem(assertAllowed(p))
+      return { ok: true, result: null }
+    } catch (e) {
+      return { ok: false, error: rpcErr(e) }
+    }
+  })
+  ipcMain.handle('fs:workspaceFiles', (_e, cwd: string) => listWorkspaceFiles(cwd))
+  ipcMain.handle('fs:globalDir', () => globalKiroDir())
+
+  // ---- Dialogs and shell ---------------------------------------------------
+  ipcMain.handle('dialog:pickFolder', async () => {
+    const r = await dialog.showOpenDialog(win!, { properties: ['openDirectory', 'createDirectory'] })
+    return r.canceled ? null : r.filePaths[0]
+  })
+  ipcMain.handle('dialog:pickFile', async (_e, filters?: Electron.FileFilter[]) => {
+    const r = await dialog.showOpenDialog(win!, { properties: ['openFile'], filters })
+    return r.canceled ? null : r.filePaths[0]
+  })
+  ipcMain.handle('dialog:saveText', async (_e, defaultName: string, content: string) => {
+    const r = await dialog.showSaveDialog(win!, { defaultPath: defaultName })
+    if (r.canceled || !r.filePath) return null
+    writeFileSync(r.filePath, String(content))
+    return r.filePath
+  })
+  ipcMain.handle('shell:openExternal', (_e, url: string) => {
+    if (typeof url === 'string' && /^https?:\/\//i.test(url)) return shell.openExternal(url)
+  })
+  ipcMain.handle('shell:reveal', (_e, p: string) => {
+    // Reveal only; never open, since paths may come from agent output.
+    if (typeof p === 'string' && isAbsolute(p)) shell.showItemInFolder(p)
+  })
+
+  // ---- Terminal --------------------------------------------------------------
+  ipcMain.handle('pty:spawn', (_e, opts: PtySpawnOptions) => {
+    try {
+      const id = spawnPty(
+        opts,
+        (id, data) => send('pty:data', { id, data }),
+        (id, code) => send('pty:exit', { id, code })
+      )
+      return { ok: true, result: id }
+    } catch (e) {
+      return { ok: false, error: rpcErr(e) }
+    }
+  })
+  ipcMain.on('pty:write', (_e, id: string, data: string) => writePty(id, data))
+  ipcMain.on('pty:resize', (_e, id: string, cols: number, rows: number) => resizePty(id, cols, rows))
+  ipcMain.on('pty:kill', (_e, id: string) => killPty(id))
+}
+
+app.whenReady().then(async () => {
+  await loadShellPath()
+  registerIpc()
+  buildMenu()
+  if (process.platform === 'darwin' && devIcon) app.dock?.setIcon(devIcon)
+  createWindow()
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) createWindow()
+  })
+})
+
+app.on('window-all-closed', () => {
+  closeAll()
+  if (process.platform !== 'darwin') app.quit()
+})
+
+app.on('before-quit', () => closeAll())

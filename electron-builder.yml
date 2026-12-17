@@ -1,0 +1,18 @@
+appId: dev.superclaude.app
+productName: Super Claude
+directories:
+  output: dist
+  buildResources: resources
+files:
+  - out/**
+  - package.json
+asarUnpack:
+  - node_modules/node-pty/**
+mac:
+  category: public.app-category.developer-tools
+  target: [dmg, zip]
+linux:
+  target: [AppImage, deb]
+  category: Development
+win:
+  target: [nsis]

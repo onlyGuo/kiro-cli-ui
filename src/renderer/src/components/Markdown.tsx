@@ -1,0 +1,73 @@
+import { Check, Copy } from 'lucide-react'
+import { memo, useState, type ReactNode } from 'react'
+import ReactMarkdown, { type Components } from 'react-markdown'
+import rehypeHighlight from 'rehype-highlight'
+import remarkGfm from 'remark-gfm'
+import { api } from '../lib/api'
+import { useT } from '../lib/i18n'
+
+function textOf(node: ReactNode): string {
+  if (typeof node === 'string' || typeof node === 'number') return String(node)
+  if (Array.isArray(node)) return node.map(textOf).join('')
+  if (node && typeof node === 'object' && 'props' in (node as any)) return textOf((node as any).props.children)
+  return ''
+}
+
+function CopyButton({ text }: { text: string }) {
+  const t = useT()
+  const [done, setDone] = useState(false)
+  return (
+    <button
+      className="icon-btn sm"
+      title={t('Copy')}
+      onClick={() => {
+        navigator.clipboard.writeText(text)
+        setDone(true)
+        setTimeout(() => setDone(false), 1200)
+      }}
+    >
+      {done ? <Check size={13} /> : <Copy size={13} />}
+    </button>
+  )
+}
+
+const components: Components = {
+  // Agent output is untrusted: links open in the system browser only.
+  a: ({ href, children }) => (
+    <a
+      href={href}
+      onClick={(e) => {
+        e.preventDefault()
+        if (href && /^https?:\/\//i.test(href)) api.shell.openExternal(href)
+      }}
+      title={href}
+    >
+      {children}
+    </a>
+  ),
+  pre: ({ children }) => {
+    const child: any = Array.isArray(children) ? children[0] : children
+    const cls: string = child?.props?.className || ''
+    const lang = /language-([\w-]+)/.exec(cls)?.[1]
+    return (
+      <pre>
+        <div className="code-head">
+          <span>{lang || 'text'}</span>
+          <CopyButton text={textOf(child?.props?.children).replace(/\n$/, '')} />
+        </div>
+        {children}
+      </pre>
+    )
+  },
+  img: ({ src, alt }) => (typeof src === 'string' && src.startsWith('data:image/') ? <img src={src} alt={alt} /> : <span>[image: {alt || src}]</span>)
+}
+
+export const Markdown = memo(function Markdown({ text }: { text: string }) {
+  return (
+    <div className="md">
+      <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[[rehypeHighlight, { detect: true, ignoreMissing: true }]]} components={components}>
+        {text}
+      </ReactMarkdown>
+    </div>
+  )
+})
