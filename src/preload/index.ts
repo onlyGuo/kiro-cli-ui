@@ -3,8 +3,10 @@ import type {
   AcpEvent,
   CliInfo,
   CliRunResult,
+  ComputerStatus,
   ConnectOptions,
   KiroTree,
+  McpServerSpec,
   MenuAction,
   Prefs,
   PtySpawnOptions,
@@ -93,6 +95,14 @@ const api = {
   shell: {
     openExternal: (url: string): Promise<void> => ipcRenderer.invoke('shell:openExternal', url),
     reveal: (p: string): Promise<void> => ipcRenderer.invoke('shell:reveal', p)
+  },
+  window: {
+    vibrancy: (on: boolean): Promise<boolean> => ipcRenderer.invoke('window:vibrancy', on)
+  },
+  computer: {
+    server: (): Promise<McpServerSpec | null> => ipcRenderer.invoke('computer:server'),
+    status: (): Promise<ComputerStatus> => ipcRenderer.invoke('computer:status'),
+    request: (kind: 'accessibility' | 'screen'): Promise<void> => ipcRenderer.invoke('computer:request', kind)
   },
   pty: {
     spawn: (opts: PtySpawnOptions): Promise<RpcResult<string>> => ipcRenderer.invoke('pty:spawn', opts),

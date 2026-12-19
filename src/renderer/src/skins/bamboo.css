@@ -1,0 +1,593 @@
+/* ======================================================================
+   竹林 Bamboo grove
+   A frame of bamboo poles lashed with rope. Buttons are bamboo segments
+   with nodes, the session list is a roll of bamboo slips bound with cord,
+   the send button is a bamboo cross-section, switches slide a bamboo disc.
+   ====================================================================== */
+
+html[data-skin='bamboo'] {
+  --skin-bg: linear-gradient(180deg, #f5f9ee 0%, #e7f1d9 55%, #d2e5bc 100%);
+  --bg: #fbfdf7;
+  --bg-main: rgba(250, 253, 246, 0.6);
+  --bg-side: rgba(234, 243, 223, 0.8);
+  --bg-elev: rgba(255, 255, 251, 0.92);
+  --bg-sunk: rgba(226, 237, 212, 0.72);
+  --bg-hover: rgba(60, 110, 40, 0.07);
+  --bg-active: rgba(60, 110, 40, 0.13);
+  --fg: #1d2b18;
+  --fg-2: #485c3e;
+  --fg-3: #7b8e70;
+  --border: rgba(76, 120, 56, 0.22);
+  --border-strong: rgba(76, 120, 56, 0.36);
+  --shadow: 0 10px 30px rgba(40, 70, 25, 0.18), 0 1px 3px rgba(40, 70, 25, 0.1);
+  --code-bg: rgba(238, 245, 229, 0.92);
+  --accent: #4c8a3a;
+  --accent-strong: #3a7029;
+  --accent-soft: rgba(76, 138, 58, 0.16);
+  --font-display: 'Kaiti SC', 'STKaiti', 'KaiTi', serif;
+  --logo-bg: radial-gradient(circle, #f4f0d0 0 22%, #b9cf8c 23% 30%, #6f9e54 31% 60%, #3a7029 61%);
+  --enter-anim: sway-in;
+  --corner-size: 40px;
+  --corner-off: -30px;
+  /* A green stalk: cylinder shading, plus node rings every 130px. */
+  --stalk-h: linear-gradient(180deg, #3f6e2c 0%, #78a858 22%, #b7d88f 45%, #8cbc68 62%, #4d7f37 85%, #355e25 100%);
+  --stalk-v: linear-gradient(90deg, #3f6e2c 0%, #78a858 22%, #b7d88f 45%, #8cbc68 62%, #4d7f37 85%, #355e25 100%);
+  --nodes-h: repeating-linear-gradient(90deg, transparent 0 126px, rgba(40, 70, 25, 0.55) 126px 128px, rgba(230, 245, 200, 0.5) 128px 130px);
+  --nodes-v: repeating-linear-gradient(180deg, transparent 0 126px, rgba(40, 70, 25, 0.55) 126px 128px, rgba(230, 245, 200, 0.5) 128px 130px);
+  --slip: linear-gradient(180deg, #f3e8c4, #e8d8a6 50%, #dcc78e);
+}
+html[data-skin='bamboo'] .skin-veil {
+  background:
+    linear-gradient(to top, rgba(255, 255, 255, 0.55), transparent 32%),
+    radial-gradient(ellipse at 20% 0%, rgba(255, 255, 230, 0.7), transparent 55%);
+}
+
+/* The rope lashings sit on the crossings at the four corners. */
+html[data-skin='bamboo'] .corner {
+  width: 34px;
+  height: 34px;
+  margin: 3px;
+  transform: none !important;
+}
+
+html[data-skin='bamboo'] .skin-window::after {
+  content: '';
+  box-shadow: inset 0 3px 0 #78a858;
+}
+
+/* ---------- sidebar: a roll of bamboo slips ---------- */
+
+html[data-skin='bamboo'] .sidebar {
+  border-right: 6px solid transparent;
+  border-image: var(--stalk-v) 1;
+}
+html[data-skin='bamboo'] .sidebar-scroll {
+  position: relative;
+}
+html[data-skin='bamboo'] .sess,
+html[data-skin='bamboo'] .ws-head {
+  margin: 3px 0;
+  border-radius: 3px;
+  background: var(--slip);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.6),
+    inset 0 -1px 0 rgba(120, 90, 40, 0.25),
+    0 1px 2px rgba(80, 60, 20, 0.18);
+  color: #4a3a18;
+  position: relative;
+}
+/* Two cords bind the slips together. */
+html[data-skin='bamboo'] .sess::before,
+html[data-skin='bamboo'] .sess::after,
+html[data-skin='bamboo'] .ws-head::before,
+html[data-skin='bamboo'] .ws-head::after {
+  content: '';
+  position: absolute;
+  top: -4px;
+  bottom: -4px;
+  width: 2px;
+  background: repeating-linear-gradient(180deg, #8a6a3a 0 3px, #c9a46a 3px 5px);
+  pointer-events: none;
+}
+html[data-skin='bamboo'] .sess::before,
+html[data-skin='bamboo'] .ws-head::before {
+  left: 14px;
+}
+html[data-skin='bamboo'] .sess::after,
+html[data-skin='bamboo'] .ws-head::after {
+  right: 14px;
+}
+html[data-skin='bamboo'] .ws-head {
+  background: linear-gradient(180deg, #e0d098, #cdb876);
+  font-family: var(--font-display);
+  font-size: 14px;
+}
+html[data-skin='bamboo'] .sess:hover,
+html[data-skin='bamboo'] .ws-head:hover {
+  background: linear-gradient(180deg, #f8efd2, #eadcad);
+}
+html[data-skin='bamboo'] .sess.active {
+  background: var(--stalk-h);
+  color: #fbfdf0;
+  text-shadow: 0 1px 1px rgba(0, 40, 0, 0.5);
+}
+html[data-skin='bamboo'] .sess.active .time {
+  color: #e4f0d0;
+}
+html[data-skin='bamboo'] .sidebar .menu-group {
+  font-family: var(--font-display);
+  font-size: 13px;
+  letter-spacing: 0.3em;
+  text-transform: none;
+  color: var(--accent);
+}
+html[data-skin='bamboo'] .nav-item.active {
+  background: rgba(76, 138, 58, 0.16);
+  box-shadow: inset 3px 0 0 #4c8a3a;
+}
+html[data-skin='bamboo'] .header {
+  border-bottom: 3px solid transparent;
+  border-image: var(--stalk-h) 1;
+}
+
+/* ---------- controls: bamboo segments ---------- */
+
+html[data-skin='bamboo'] .btn {
+  position: relative;
+  border: none;
+  border-radius: 6px;
+  padding: 0 16px;
+  background: linear-gradient(180deg, #f6f0d4, #e6d9a8 55%, #d4c184);
+  color: #3d3214;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.7),
+    0 1px 2px rgba(80, 60, 20, 0.25);
+}
+/* Nodes at both ends of the segment. */
+html[data-skin='bamboo'] .btn::before,
+html[data-skin='bamboo'] .btn::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 4px;
+  background: linear-gradient(90deg, rgba(90, 70, 20, 0.35), rgba(255, 250, 220, 0.6), rgba(90, 70, 20, 0.35));
+}
+html[data-skin='bamboo'] .btn::before {
+  left: 4px;
+}
+html[data-skin='bamboo'] .btn::after {
+  right: 4px;
+}
+html[data-skin='bamboo'] .btn:hover {
+  background: linear-gradient(180deg, #faf5de, #ece0b4 55%, #dccb90);
+}
+html[data-skin='bamboo'] .btn.accent {
+  background: var(--stalk-h);
+  color: #fbfdf0;
+  text-shadow: 0 1px 1px rgba(0, 40, 0, 0.5);
+}
+html[data-skin='bamboo'] .btn.accent::before,
+html[data-skin='bamboo'] .btn.accent::after {
+  background: linear-gradient(90deg, rgba(20, 50, 10, 0.5), rgba(220, 245, 190, 0.6), rgba(20, 50, 10, 0.5));
+}
+/* Send: a bamboo cross-section, rings and all. */
+html[data-skin='bamboo'] .send {
+  width: 38px;
+  height: 38px;
+  background: radial-gradient(circle, #f4f0d0 0 30%, #d9c88a 31% 38%, #a8cc80 39% 64%, #3a7029 65% 100%);
+  color: #3a7029;
+  box-shadow: 0 2px 5px rgba(30, 60, 20, 0.35);
+}
+html[data-skin='bamboo'] .send:not(:disabled):hover {
+  transform: rotate(30deg);
+}
+html[data-skin='bamboo'] .switch {
+  width: 44px;
+  height: 20px;
+  border-radius: 4px;
+  background: var(--slip);
+  box-shadow: inset 0 0 0 1px rgba(120, 90, 40, 0.35);
+}
+html[data-skin='bamboo'] .switch.on {
+  background: var(--stalk-h);
+}
+html[data-skin='bamboo'] .switch::after {
+  width: 18px;
+  height: 18px;
+  top: 1px;
+  left: 1px;
+  background: radial-gradient(circle, #f4f0d0 0 24%, #c9b878 25% 34%, #b7d88f 35% 62%, #3a7029 63%);
+}
+html[data-skin='bamboo'] .switch.on::after {
+  left: 25px;
+}
+/* The segmented control is a row of slips. */
+html[data-skin='bamboo'] .seg {
+  background: none;
+  border: none;
+  gap: 3px;
+  padding: 0;
+}
+html[data-skin='bamboo'] .seg button {
+  border-radius: 3px;
+  background: var(--slip);
+  color: #4a3a18;
+  box-shadow: inset 0 -1px 0 rgba(120, 90, 40, 0.3);
+}
+html[data-skin='bamboo'] .seg button.on {
+  background: var(--stalk-h);
+  color: #fbfdf0;
+  box-shadow: none;
+}
+html[data-skin='bamboo'] .icon-btn:hover,
+html[data-skin='bamboo'] .chip:hover {
+  background: rgba(76, 138, 58, 0.12);
+}
+
+/* ---------- conversation ---------- */
+
+html[data-skin='bamboo'] .composer {
+  border: none;
+  border-radius: 8px;
+  box-shadow:
+    0 0 0 1px rgba(76, 120, 56, 0.3),
+    0 8px 22px rgba(40, 70, 25, 0.14);
+  overflow: visible;
+}
+/* A bamboo rod laid along the top of the composer. */
+html[data-skin='bamboo'] .composer::before {
+  content: '';
+  position: absolute;
+  left: -10px;
+  right: -10px;
+  top: -6px;
+  height: 10px;
+  border-radius: 5px;
+  background: var(--nodes-h), var(--stalk-h);
+  box-shadow: 0 2px 3px rgba(20, 40, 10, 0.3);
+  pointer-events: none;
+}
+/* User messages: a bamboo leaf, pointed at one end. */
+html[data-skin='bamboo'] .msg-user .bubble {
+  border: none;
+  border-radius: 22px 4px 22px 4px;
+  background: linear-gradient(135deg, #e2f0d0, #cde4b4);
+  box-shadow:
+    inset 0 0 0 1px rgba(76, 138, 58, 0.3),
+    0 2px 6px rgba(40, 70, 25, 0.12);
+  position: relative;
+}
+html[data-skin='bamboo'] .msg-user .bubble::after {
+  /* The leaf's midrib. */
+  content: '';
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  bottom: 5px;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(58, 112, 41, 0.35), transparent);
+}
+html[data-skin='bamboo'] .md h1,
+html[data-skin='bamboo'] .md h2,
+html[data-skin='bamboo'] .md h3 {
+  color: #3a7029;
+}
+html[data-skin='bamboo'] .md pre {
+  border: none;
+  border-left: 6px solid transparent;
+  border-image: var(--stalk-v) 1;
+}
+html[data-skin='bamboo'] .md hr {
+  border: none;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--nodes-h), var(--stalk-h);
+  opacity: 0.6;
+}
+
+/* ---------- welcome, popovers, dialogs ---------- */
+
+html[data-skin='bamboo'] .logo {
+  border-radius: 50%;
+  color: #3a7029;
+  box-shadow: 0 6px 14px rgba(30, 60, 20, 0.3);
+}
+html[data-skin='bamboo'] .empty h1 {
+  font-size: 30px;
+  color: #2e5a20;
+}
+html[data-skin='bamboo'] .starter {
+  border-radius: 4px;
+  background: var(--slip);
+  color: #3d3214;
+  border: none;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.6),
+    0 2px 4px rgba(80, 60, 20, 0.2);
+}
+html[data-skin='bamboo'] .starter b,
+html[data-skin='bamboo'] .starter .muted {
+  color: #3d3214;
+}
+html[data-skin='bamboo'] .popover,
+html[data-skin='bamboo'] .modal,
+html[data-skin='bamboo'] .toast {
+  border: none;
+  border-top: 6px solid transparent;
+  border-image: var(--stalk-h) 1;
+  border-radius: 0;
+}
+html[data-skin='bamboo'] .menu-item:hover,
+html[data-skin='bamboo'] .menu-item.sel {
+  background: var(--slip);
+}
+html[data-skin='bamboo'] .panel {
+  border-radius: 6px;
+}
+
+html[data-skin='bamboo'] ::-webkit-scrollbar-thumb {
+  background: var(--nodes-v), var(--stalk-v);
+  background-clip: content-box;
+}
+
+@keyframes sway-in {
+  from {
+    opacity: 0;
+    transform: translate(-6px, 4px) rotate(-0.4deg);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* ======================================================================
+   Block outlines. Each block is a 9-slice SVG border-image so the shape
+   stretches to any size; stalk edges tile with `round` so their nodes
+   repeat instead of stretching.
+     user message   a bamboo slip with a node at each end and a leaf
+     code block     竹简 between two green poles, slats behind
+     composer       a larger 竹简 on thicker poles
+     approval card  the scroll turned sideways, tied with a red cord
+     cards, menus   four stalks lashed at the corners
+     buttons, rows  bamboo segments with a node at each end
+   ====================================================================== */
+
+html[data-skin='bamboo'] {
+  /* assets:begin */
+  --bb-jian: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 150' width='60' height='150'%3E%3Crect x='10' y='4' width='40' height='142' fill='%23f3e9c6'/%3E%3Cpath d='M10 9H50M10 141H50' stroke='%238a5a2a' stroke-width='1.6'/%3E%3Cpath d='M10 9H50M10 141H50' stroke='%23d8a868' stroke-width='.6' stroke-dasharray='2 2'/%3E%3Crect x='0.00' y='0' width='1.48' height='150' fill='%23355e25'/%3E%3Crect x='1.43' y='0' width='1.48' height='150' fill='%234d7f37'/%3E%3Crect x='2.86' y='0' width='1.48' height='150' fill='%2378a858'/%3E%3Crect x='4.29' y='0' width='1.48' height='150' fill='%23b7d88f'/%3E%3Crect x='5.71' y='0' width='1.48' height='150' fill='%238cbc68'/%3E%3Crect x='7.14' y='0' width='1.48' height='150' fill='%234d7f37'/%3E%3Crect x='8.57' y='0' width='1.48' height='150' fill='%23355e25'/%3E%3Crect x='0' y='0' width='10' height='2' rx='1' fill='%232a4a1c' fill-opacity='.5'/%3E%3Crect x='0' y='148' width='10' height='2' rx='1' fill='%232a4a1c' fill-opacity='.5'/%3E%3Crect x='-0.6' y='73.6' width='11.2' height='1.6' rx='.8' fill='%232a4a1c' fill-opacity='.75'/%3E%3Crect x='0' y='75.2' width='10' height='1.1' fill='%23e8f5d0' fill-opacity='.7'/%3E%3Crect x='50.00' y='0' width='1.48' height='150' fill='%23355e25'/%3E%3Crect x='51.43' y='0' width='1.48' height='150' fill='%234d7f37'/%3E%3Crect x='52.86' y='0' width='1.48' height='150' fill='%2378a858'/%3E%3Crect x='54.29' y='0' width='1.48' height='150' fill='%23b7d88f'/%3E%3Crect x='55.71' y='0' width='1.48' height='150' fill='%238cbc68'/%3E%3Crect x='57.14' y='0' width='1.48' height='150' fill='%234d7f37'/%3E%3Crect x='58.57' y='0' width='1.48' height='150' fill='%23355e25'/%3E%3Crect x='50' y='0' width='10' height='2' rx='1' fill='%232a4a1c' fill-opacity='.5'/%3E%3Crect x='50' y='148' width='10' height='2' rx='1' fill='%232a4a1c' fill-opacity='.5'/%3E%3Crect x='49.4' y='73.6' width='11.2' height='1.6' rx='.8' fill='%232a4a1c' fill-opacity='.75'/%3E%3Crect x='50' y='75.2' width='10' height='1.1' fill='%23e8f5d0' fill-opacity='.7'/%3E%3C/svg%3E");
+  --bb-jian-lg: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 150' width='60' height='150'%3E%3Crect x='13' y='6' width='34' height='138' fill='%23f6eecf'/%3E%3Cpath d='M13 11H47M13 139H47' stroke='%238a5a2a' stroke-width='1.6'/%3E%3Cpath d='M13 11H47M13 139H47' stroke='%23d8a868' stroke-width='.6' stroke-dasharray='2 2'/%3E%3Crect x='0.00' y='0' width='1.91' height='150' fill='%23355e25'/%3E%3Crect x='1.86' y='0' width='1.91' height='150' fill='%234d7f37'/%3E%3Crect x='3.71' y='0' width='1.91' height='150' fill='%2378a858'/%3E%3Crect x='5.57' y='0' width='1.91' height='150' fill='%23b7d88f'/%3E%3Crect x='7.43' y='0' width='1.91' height='150' fill='%238cbc68'/%3E%3Crect x='9.29' y='0' width='1.91' height='150' fill='%234d7f37'/%3E%3Crect x='11.14' y='0' width='1.91' height='150' fill='%23355e25'/%3E%3Crect x='0' y='0' width='13' height='2' rx='1' fill='%232a4a1c' fill-opacity='.5'/%3E%3Crect x='0' y='148' width='13' height='2' rx='1' fill='%232a4a1c' fill-opacity='.5'/%3E%3Crect x='-0.6' y='73.6' width='14.2' height='1.6' rx='.8' fill='%232a4a1c' fill-opacity='.75'/%3E%3Crect x='0' y='75.2' width='13' height='1.1' fill='%23e8f5d0' fill-opacity='.7'/%3E%3Crect x='47.00' y='0' width='1.91' height='150' fill='%23355e25'/%3E%3Crect x='48.86' y='0' width='1.91' height='150' fill='%234d7f37'/%3E%3Crect x='50.71' y='0' width='1.91' height='150' fill='%2378a858'/%3E%3Crect x='52.57' y='0' width='1.91' height='150' fill='%23b7d88f'/%3E%3Crect x='54.43' y='0' width='1.91' height='150' fill='%238cbc68'/%3E%3Crect x='56.29' y='0' width='1.91' height='150' fill='%234d7f37'/%3E%3Crect x='58.14' y='0' width='1.91' height='150' fill='%23355e25'/%3E%3Crect x='47' y='0' width='13' height='2' rx='1' fill='%232a4a1c' fill-opacity='.5'/%3E%3Crect x='47' y='148' width='13' height='2' rx='1' fill='%232a4a1c' fill-opacity='.5'/%3E%3Crect x='46.4' y='73.6' width='14.2' height='1.6' rx='.8' fill='%232a4a1c' fill-opacity='.75'/%3E%3Crect x='47' y='75.2' width='13' height='1.1' fill='%23e8f5d0' fill-opacity='.7'/%3E%3C/svg%3E");
+  --bb-jian-h: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 150 60' width='150' height='60'%3E%3Crect x='3' y='9' width='144' height='42' fill='%23f6ecc4'/%3E%3Crect x='0' y='0.00' width='150' height='1.34' fill='%23355e25'/%3E%3Crect x='0' y='1.29' width='150' height='1.34' fill='%234d7f37'/%3E%3Crect x='0' y='2.57' width='150' height='1.34' fill='%2378a858'/%3E%3Crect x='0' y='3.86' width='150' height='1.34' fill='%23b7d88f'/%3E%3Crect x='0' y='5.14' width='150' height='1.34' fill='%238cbc68'/%3E%3Crect x='0' y='6.43' width='150' height='1.34' fill='%234d7f37'/%3E%3Crect x='0' y='7.71' width='150' height='1.34' fill='%23355e25'/%3E%3Crect x='73.6' y='-0.6' width='1.6' height='10.2' ry='.8' fill='%232a4a1c' fill-opacity='.75'/%3E%3Crect x='75.2' y='0' width='1.1' height='9' fill='%23e8f5d0' fill-opacity='.7'/%3E%3Crect x='0' y='51.00' width='150' height='1.34' fill='%23355e25'/%3E%3Crect x='0' y='52.29' width='150' height='1.34' fill='%234d7f37'/%3E%3Crect x='0' y='53.57' width='150' height='1.34' fill='%2378a858'/%3E%3Crect x='0' y='54.86' width='150' height='1.34' fill='%23b7d88f'/%3E%3Crect x='0' y='56.14' width='150' height='1.34' fill='%238cbc68'/%3E%3Crect x='0' y='57.43' width='150' height='1.34' fill='%234d7f37'/%3E%3Crect x='0' y='58.71' width='150' height='1.34' fill='%23355e25'/%3E%3Crect x='73.6' y='50.4' width='1.6' height='10.2' ry='.8' fill='%232a4a1c' fill-opacity='.75'/%3E%3Crect x='75.2' y='51' width='1.1' height='9' fill='%23e8f5d0' fill-opacity='.7'/%3E%3Crect x='5' y='-.5' width='3.4' height='10' fill='%23c0392b'/%3E%3Crect x='5' y='50.5' width='3.4' height='10' fill='%23c0392b'/%3E%3Cpath d='M5 2l3.4 2M5 5l3.4 2' stroke='%23ff8a7a' stroke-width='.6'/%3E%3C/svg%3E");
+  --bb-frame: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 150 150' width='150' height='150'%3E%3Crect x='4.5' y='4.5' width='141' height='141' fill='%23fbfdf5' fill-opacity='1'/%3E%3Crect x='0' y='2.00' width='150' height='0.76' fill='%23355e25'/%3E%3Crect x='0' y='2.71' width='150' height='0.76' fill='%234d7f37'/%3E%3Crect x='0' y='3.43' width='150' height='0.76' fill='%2378a858'/%3E%3Crect x='0' y='4.14' width='150' height='0.76' fill='%23b7d88f'/%3E%3Crect x='0' y='4.86' width='150' height='0.76' fill='%238cbc68'/%3E%3Crect x='0' y='5.57' width='150' height='0.76' fill='%234d7f37'/%3E%3Crect x='0' y='6.29' width='150' height='0.76' fill='%23355e25'/%3E%3Crect x='0' y='143.00' width='150' height='0.76' fill='%23355e25'/%3E%3Crect x='0' y='143.71' width='150' height='0.76' fill='%234d7f37'/%3E%3Crect x='0' y='144.43' width='150' height='0.76' fill='%2378a858'/%3E%3Crect x='0' y='145.14' width='150' height='0.76' fill='%23b7d88f'/%3E%3Crect x='0' y='145.86' width='150' height='0.76' fill='%238cbc68'/%3E%3Crect x='0' y='146.57' width='150' height='0.76' fill='%234d7f37'/%3E%3Crect x='0' y='147.29' width='150' height='0.76' fill='%23355e25'/%3E%3Crect x='2.00' y='0' width='0.76' height='150' fill='%23355e25'/%3E%3Crect x='2.71' y='0' width='0.76' height='150' fill='%234d7f37'/%3E%3Crect x='3.43' y='0' width='0.76' height='150' fill='%2378a858'/%3E%3Crect x='4.14' y='0' width='0.76' height='150' fill='%23b7d88f'/%3E%3Crect x='4.86' y='0' width='0.76' height='150' fill='%238cbc68'/%3E%3Crect x='5.57' y='0' width='0.76' height='150' fill='%234d7f37'/%3E%3Crect x='6.29' y='0' width='0.76' height='150' fill='%23355e25'/%3E%3Crect x='143.00' y='0' width='0.76' height='150' fill='%23355e25'/%3E%3Crect x='143.71' y='0' width='0.76' height='150' fill='%234d7f37'/%3E%3Crect x='144.43' y='0' width='0.76' height='150' fill='%2378a858'/%3E%3Crect x='145.14' y='0' width='0.76' height='150' fill='%23b7d88f'/%3E%3Crect x='145.86' y='0' width='0.76' height='150' fill='%238cbc68'/%3E%3Crect x='146.57' y='0' width='0.76' height='150' fill='%234d7f37'/%3E%3Crect x='147.29' y='0' width='0.76' height='150' fill='%23355e25'/%3E%3Crect x='73.6' y='1.4' width='1.6' height='6.2' ry='.8' fill='%232a4a1c' fill-opacity='.75'/%3E%3Crect x='75.2' y='2' width='1.1' height='5' fill='%23e8f5d0' fill-opacity='.7'/%3E%3Crect x='73.6' y='142.4' width='1.6' height='6.2' ry='.8' fill='%232a4a1c' fill-opacity='.75'/%3E%3Crect x='75.2' y='143' width='1.1' height='5' fill='%23e8f5d0' fill-opacity='.7'/%3E%3Crect x='1.4' y='73.6' width='6.2' height='1.6' rx='.8' fill='%232a4a1c' fill-opacity='.75'/%3E%3Crect x='2' y='75.2' width='5' height='1.1' fill='%23e8f5d0' fill-opacity='.7'/%3E%3Crect x='142.4' y='73.6' width='6.2' height='1.6' rx='.8' fill='%232a4a1c' fill-opacity='.75'/%3E%3Crect x='143' y='75.2' width='5' height='1.1' fill='%23e8f5d0' fill-opacity='.7'/%3E%3Cpath d='M0.5 0.5L8.5 8.5M8.5 0.5L0.5 8.5' stroke='%238a5a2a' stroke-width='1.8' stroke-linecap='round'/%3E%3Cpath d='M0.5 0.5L8.5 8.5M8.5 0.5L0.5 8.5' stroke='%23d8a868' stroke-width='.6' stroke-linecap='round'/%3E%3Cpath d='M141.5 0.5L149.5 8.5M149.5 0.5L141.5 8.5' stroke='%238a5a2a' stroke-width='1.8' stroke-linecap='round'/%3E%3Cpath d='M141.5 0.5L149.5 8.5M149.5 0.5L141.5 8.5' stroke='%23d8a868' stroke-width='.6' stroke-linecap='round'/%3E%3Cpath d='M0.5 141.5L8.5 149.5M8.5 141.5L0.5 149.5' stroke='%238a5a2a' stroke-width='1.8' stroke-linecap='round'/%3E%3Cpath d='M0.5 141.5L8.5 149.5M8.5 141.5L0.5 149.5' stroke='%23d8a868' stroke-width='.6' stroke-linecap='round'/%3E%3Cpath d='M141.5 141.5L149.5 149.5M149.5 141.5L141.5 149.5' stroke='%238a5a2a' stroke-width='1.8' stroke-linecap='round'/%3E%3Cpath d='M141.5 141.5L149.5 149.5M149.5 141.5L141.5 149.5' stroke='%23d8a868' stroke-width='.6' stroke-linecap='round'/%3E%3C/svg%3E");
+  --bb-frame-thin: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 150 150' width='150' height='150'%3E%3Crect x='3.75' y='3.75' width='142.5' height='142.5' fill='%23fbfdf5' fill-opacity='1'/%3E%3Crect x='0' y='2.00' width='150' height='0.55' fill='%23355e25'/%3E%3Crect x='0' y='2.50' width='150' height='0.55' fill='%234d7f37'/%3E%3Crect x='0' y='3.00' width='150' height='0.55' fill='%2378a858'/%3E%3Crect x='0' y='3.50' width='150' height='0.55' fill='%23b7d88f'/%3E%3Crect x='0' y='4.00' width='150' height='0.55' fill='%238cbc68'/%3E%3Crect x='0' y='4.50' width='150' height='0.55' fill='%234d7f37'/%3E%3Crect x='0' y='5.00' width='150' height='0.55' fill='%23355e25'/%3E%3Crect x='0' y='144.50' width='150' height='0.55' fill='%23355e25'/%3E%3Crect x='0' y='145.00' width='150' height='0.55' fill='%234d7f37'/%3E%3Crect x='0' y='145.50' width='150' height='0.55' fill='%2378a858'/%3E%3Crect x='0' y='146.00' width='150' height='0.55' fill='%23b7d88f'/%3E%3Crect x='0' y='146.50' width='150' height='0.55' fill='%238cbc68'/%3E%3Crect x='0' y='147.00' width='150' height='0.55' fill='%234d7f37'/%3E%3Crect x='0' y='147.50' width='150' height='0.55' fill='%23355e25'/%3E%3Crect x='2.00' y='0' width='0.55' height='150' fill='%23355e25'/%3E%3Crect x='2.50' y='0' width='0.55' height='150' fill='%234d7f37'/%3E%3Crect x='3.00' y='0' width='0.55' height='150' fill='%2378a858'/%3E%3Crect x='3.50' y='0' width='0.55' height='150' fill='%23b7d88f'/%3E%3Crect x='4.00' y='0' width='0.55' height='150' fill='%238cbc68'/%3E%3Crect x='4.50' y='0' width='0.55' height='150' fill='%234d7f37'/%3E%3Crect x='5.00' y='0' width='0.55' height='150' fill='%23355e25'/%3E%3Crect x='144.50' y='0' width='0.55' height='150' fill='%23355e25'/%3E%3Crect x='145.00' y='0' width='0.55' height='150' fill='%234d7f37'/%3E%3Crect x='145.50' y='0' width='0.55' height='150' fill='%2378a858'/%3E%3Crect x='146.00' y='0' width='0.55' height='150' fill='%23b7d88f'/%3E%3Crect x='146.50' y='0' width='0.55' height='150' fill='%238cbc68'/%3E%3Crect x='147.00' y='0' width='0.55' height='150' fill='%234d7f37'/%3E%3Crect x='147.50' y='0' width='0.55' height='150' fill='%23355e25'/%3E%3Crect x='73.6' y='1.4' width='1.6' height='4.7' ry='.8' fill='%232a4a1c' fill-opacity='.75'/%3E%3Crect x='75.2' y='2' width='1.1' height='3.5' fill='%23e8f5d0' fill-opacity='.7'/%3E%3Crect x='73.6' y='143.9' width='1.6' height='4.7' ry='.8' fill='%232a4a1c' fill-opacity='.75'/%3E%3Crect x='75.2' y='144.5' width='1.1' height='3.5' fill='%23e8f5d0' fill-opacity='.7'/%3E%3Crect x='1.4' y='73.6' width='4.7' height='1.6' rx='.8' fill='%232a4a1c' fill-opacity='.75'/%3E%3Crect x='2' y='75.2' width='3.5' height='1.1' fill='%23e8f5d0' fill-opacity='.7'/%3E%3Crect x='143.9' y='73.6' width='4.7' height='1.6' rx='.8' fill='%232a4a1c' fill-opacity='.75'/%3E%3Crect x='144.5' y='75.2' width='3.5' height='1.1' fill='%23e8f5d0' fill-opacity='.7'/%3E%3Cpath d='M-0.25 -0.25L7.75 7.75M7.75 -0.25L-0.25 7.75' stroke='%238a5a2a' stroke-width='1.8' stroke-linecap='round'/%3E%3Cpath d='M-0.25 -0.25L7.75 7.75M7.75 -0.25L-0.25 7.75' stroke='%23d8a868' stroke-width='.6' stroke-linecap='round'/%3E%3Cpath d='M142.25 -0.25L150.25 7.75M150.25 -0.25L142.25 7.75' stroke='%238a5a2a' stroke-width='1.8' stroke-linecap='round'/%3E%3Cpath d='M142.25 -0.25L150.25 7.75M150.25 -0.25L142.25 7.75' stroke='%23d8a868' stroke-width='.6' stroke-linecap='round'/%3E%3Cpath d='M-0.25 142.25L7.75 150.25M7.75 142.25L-0.25 150.25' stroke='%238a5a2a' stroke-width='1.8' stroke-linecap='round'/%3E%3Cpath d='M-0.25 142.25L7.75 150.25M7.75 142.25L-0.25 150.25' stroke='%23d8a868' stroke-width='.6' stroke-linecap='round'/%3E%3Cpath d='M142.25 142.25L150.25 150.25M150.25 142.25L142.25 150.25' stroke='%238a5a2a' stroke-width='1.8' stroke-linecap='round'/%3E%3Cpath d='M142.25 142.25L150.25 150.25M150.25 142.25L142.25 150.25' stroke='%23d8a868' stroke-width='.6' stroke-linecap='round'/%3E%3C/svg%3E");
+  --bb-slip: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 46' width='64' height='46'%3E%3Crect x='1' y='1' width='52' height='38' rx='5' fill='%23efe4b8' stroke='%23a8935a' stroke-width='1'/%3E%3Crect x='2' y='2' width='50' height='12' rx='4' fill='%23fff8dc' fill-opacity='.55'/%3E%3Crect x='2' y='30' width='50' height='8' rx='4' fill='%23b8a060' fill-opacity='.18'/%3E%3Crect x='5.6' y='0.9' width='1.6' height='38.2' ry='.8' fill='%232a4a1c' fill-opacity='.75'/%3E%3Crect x='7.2' y='1.5' width='1.1' height='37' fill='%23e8f5d0' fill-opacity='.7'/%3E%3Crect x='47.1' y='0.9' width='1.6' height='38.2' ry='.8' fill='%232a4a1c' fill-opacity='.75'/%3E%3Crect x='48.7' y='1.5' width='1.1' height='37' fill='%23e8f5d0' fill-opacity='.7'/%3E%3Cpath d='M44 36C50 34 57 36 62 43C55 45 48 43 44 36Z' fill='%235f9343' stroke='%23355e25' stroke-width='.8'/%3E%3Cpath d='M45 36.5C51 38 56 40 61 42.6' fill='none' stroke='%23b7d88f' stroke-width='.6'/%3E%3C/svg%3E");
+  --bb-seg: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 20' width='40' height='20'%3E%3Crect x='1' y='1.5' width='38' height='17' rx='4' fill='%23ebdfae' fill-opacity='1'/%3E%3Crect x='1' y='1.5' width='38' height='5' rx='3' fill='%23ffffff' fill-opacity='.35'/%3E%3Crect x='1' y='14' width='38' height='4.5' rx='3' fill='%23000000' fill-opacity='.12'/%3E%3Crect x='1' y='1.5' width='38' height='17' rx='4' fill='none' stroke='%237a6430' stroke-opacity='.45' stroke-width='.8'/%3E%3Crect x='5' y='.6' width='1.6' height='18.8' rx='.8' fill='%237a6430' fill-opacity='.55'/%3E%3Crect x='6.7' y='1.5' width='1' height='17' fill='%23ffffff' fill-opacity='.55'/%3E%3Crect x='34' y='.6' width='1.6' height='18.8' rx='.8' fill='%237a6430' fill-opacity='.55'/%3E%3Crect x='35.7' y='1.5' width='1' height='17' fill='%23ffffff' fill-opacity='.55'/%3E%3C/svg%3E");
+  --bb-seg-hover: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 20' width='40' height='20'%3E%3Crect x='1' y='1.5' width='38' height='17' rx='4' fill='%23f6eccb' fill-opacity='1'/%3E%3Crect x='1' y='1.5' width='38' height='5' rx='3' fill='%23ffffff' fill-opacity='.35'/%3E%3Crect x='1' y='14' width='38' height='4.5' rx='3' fill='%23000000' fill-opacity='.12'/%3E%3Crect x='1' y='1.5' width='38' height='17' rx='4' fill='none' stroke='%237a6430' stroke-opacity='.45' stroke-width='.8'/%3E%3Crect x='5' y='.6' width='1.6' height='18.8' rx='.8' fill='%237a6430' fill-opacity='.55'/%3E%3Crect x='6.7' y='1.5' width='1' height='17' fill='%23ffffff' fill-opacity='.55'/%3E%3Crect x='34' y='.6' width='1.6' height='18.8' rx='.8' fill='%237a6430' fill-opacity='.55'/%3E%3Crect x='35.7' y='1.5' width='1' height='17' fill='%23ffffff' fill-opacity='.55'/%3E%3C/svg%3E");
+  --bb-seg-faint: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 20' width='40' height='20'%3E%3Crect x='1' y='1.5' width='38' height='17' rx='4' fill='%234f8a38' fill-opacity='.16'/%3E%3Crect x='1' y='1.5' width='38' height='5' rx='3' fill='%23ffffff' fill-opacity='.35'/%3E%3Crect x='1' y='14' width='38' height='4.5' rx='3' fill='%23000000' fill-opacity='.12'/%3E%3Crect x='1' y='1.5' width='38' height='17' rx='4' fill='none' stroke='%234f8a38' stroke-opacity='.45' stroke-width='.8'/%3E%3Crect x='5' y='.6' width='1.6' height='18.8' rx='.8' fill='%234f8a38' fill-opacity='.55'/%3E%3Crect x='6.7' y='1.5' width='1' height='17' fill='%23ffffff' fill-opacity='.55'/%3E%3Crect x='34' y='.6' width='1.6' height='18.8' rx='.8' fill='%234f8a38' fill-opacity='.55'/%3E%3Crect x='35.7' y='1.5' width='1' height='17' fill='%23ffffff' fill-opacity='.55'/%3E%3C/svg%3E");
+  --bb-seg-green: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 20' width='40' height='20'%3E%3Crect x='1' y='1.5' width='38' height='17' rx='4' fill='%234f8a38' fill-opacity='1'/%3E%3Crect x='1' y='1.5' width='38' height='5' rx='3' fill='%23ffffff' fill-opacity='.35'/%3E%3Crect x='1' y='14' width='38' height='4.5' rx='3' fill='%23000000' fill-opacity='.12'/%3E%3Crect x='1' y='1.5' width='38' height='17' rx='4' fill='none' stroke='%232a4a1c' stroke-opacity='.45' stroke-width='.8'/%3E%3Crect x='5' y='.6' width='1.6' height='18.8' rx='.8' fill='%232a4a1c' fill-opacity='.55'/%3E%3Crect x='6.7' y='1.5' width='1' height='17' fill='%23ffffff' fill-opacity='.55'/%3E%3Crect x='34' y='.6' width='1.6' height='18.8' rx='.8' fill='%232a4a1c' fill-opacity='.55'/%3E%3Crect x='35.7' y='1.5' width='1' height='17' fill='%23ffffff' fill-opacity='.55'/%3E%3C/svg%3E");
+  --bb-seg-green-hover: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 20' width='40' height='20'%3E%3Crect x='1' y='1.5' width='38' height='17' rx='4' fill='%2362a045' fill-opacity='1'/%3E%3Crect x='1' y='1.5' width='38' height='5' rx='3' fill='%23ffffff' fill-opacity='.35'/%3E%3Crect x='1' y='14' width='38' height='4.5' rx='3' fill='%23000000' fill-opacity='.12'/%3E%3Crect x='1' y='1.5' width='38' height='17' rx='4' fill='none' stroke='%232a4a1c' stroke-opacity='.45' stroke-width='.8'/%3E%3Crect x='5' y='.6' width='1.6' height='18.8' rx='.8' fill='%232a4a1c' fill-opacity='.55'/%3E%3Crect x='6.7' y='1.5' width='1' height='17' fill='%23ffffff' fill-opacity='.55'/%3E%3Crect x='34' y='.6' width='1.6' height='18.8' rx='.8' fill='%232a4a1c' fill-opacity='.55'/%3E%3Crect x='35.7' y='1.5' width='1' height='17' fill='%23ffffff' fill-opacity='.55'/%3E%3C/svg%3E");
+  /* assets:end */
+  --bb-drop: drop-shadow(0 3px 7px rgba(40, 70, 25, 0.2));
+  --bb-drop-lg: drop-shadow(0 10px 20px rgba(40, 70, 25, 0.26));
+  --bb-slats: repeating-linear-gradient(90deg, transparent 0 25px, rgba(120, 90, 40, 0.16) 25px 26px, rgba(255, 255, 240, 0.5) 26px 27px);
+}
+
+html[data-skin='bamboo'] .msg-user .bubble,
+html[data-skin='bamboo'] .md pre,
+html[data-skin='bamboo'] .md table,
+html[data-skin='bamboo'] .tool,
+html[data-skin='bamboo'] .plan,
+html[data-skin='bamboo'] .composer,
+html[data-skin='bamboo'] .popover,
+html[data-skin='bamboo'] .modal,
+html[data-skin='bamboo'] .toast,
+html[data-skin='bamboo'] .panel,
+html[data-skin='bamboo'] .starter,
+html[data-skin='bamboo'] .skin-card,
+html[data-skin='bamboo'] .btn,
+html[data-skin='bamboo'] .btn:hover,
+html[data-skin='bamboo'] .btn.accent,
+html[data-skin='bamboo'] .sess,
+html[data-skin='bamboo'] .sess:hover,
+html[data-skin='bamboo'] .sess.active,
+html[data-skin='bamboo'] .nav-item,
+html[data-skin='bamboo'] .nav-item.active {
+  border-radius: 0;
+  box-shadow: none;
+  backdrop-filter: none;
+  background: none;
+  border-color: transparent;
+  border-style: solid;
+}
+/* The old pseudo-element ornaments are drawn by the outlines now. */
+html[data-skin='bamboo'] .btn::before,
+html[data-skin='bamboo'] .btn::after,
+html[data-skin='bamboo'] .sess::before,
+html[data-skin='bamboo'] .sess::after,
+html[data-skin='bamboo'] .composer::before,
+html[data-skin='bamboo'] .msg-user .bubble::after {
+  display: none;
+}
+
+/* Bamboo segments: buttons and sidebar rows. */
+html[data-skin='bamboo'] :is(.btn, .sess, .nav-item) {
+  border-width: 1px;
+  border-image: var(--bb-seg) 9 9 fill / 50% 9px stretch;
+  transition:
+    border-image-source 0.15s ease,
+    transform 0.15s ease;
+}
+html[data-skin='bamboo'] .btn {
+  padding: 0 16px;
+  color: #3d3214;
+  font-family: var(--font-display);
+  font-size: 14px;
+  filter: drop-shadow(0 1px 2px rgba(80, 60, 20, 0.25));
+}
+html[data-skin='bamboo'] .btn:hover:not(:disabled) {
+  border-image-source: var(--bb-seg-hover);
+  transform: translateY(-1px);
+}
+html[data-skin='bamboo'] .btn.accent,
+html[data-skin='bamboo'] .btn.primary {
+  border-image-source: var(--bb-seg-green);
+  color: #fbfdf0;
+  text-shadow: 0 1px 1px rgba(0, 40, 0, 0.5);
+}
+html[data-skin='bamboo'] .btn.accent:hover:not(:disabled),
+html[data-skin='bamboo'] .btn.primary:hover:not(:disabled) {
+  border-image-source: var(--bb-seg-green-hover);
+}
+html[data-skin='bamboo'] .btn.ghost {
+  border-image-source: none;
+  filter: none;
+}
+html[data-skin='bamboo'] .btn.ghost:hover:not(:disabled) {
+  border-image-source: var(--bb-seg-hover);
+}
+html[data-skin='bamboo'] .sess {
+  margin: 3px 0;
+  padding-right: 12px;
+  color: #4a3a18;
+}
+html[data-skin='bamboo'] .sess:hover:not(.active) {
+  border-image-source: var(--bb-seg-hover);
+}
+html[data-skin='bamboo'] :is(.sess, .nav-item).active {
+  border-image-source: var(--bb-seg-green);
+  color: #fbfdf0;
+  text-shadow: 0 1px 1px rgba(0, 40, 0, 0.5);
+}
+html[data-skin='bamboo'] .nav-item:not(.active) {
+  border-image-source: none;
+}
+html[data-skin='bamboo'] .nav-item:hover:not(.active) {
+  border-image-source: var(--bb-seg-hover);
+}
+html[data-skin='bamboo'] .chip.active,
+html[data-skin='bamboo'] .chip:hover {
+  border-radius: 0;
+  background: none;
+  border-image: var(--bb-seg-hover) 9 9 fill / 50% 8px stretch;
+}
+
+/* User message: a bamboo slip with a leaf at its tail. */
+html[data-skin='bamboo'] .msg-user .bubble {
+  border-width: 7px 20px 12px 14px;
+  border-image: var(--bb-slip) 8 18 14 12 fill / 8px 18px 14px 12px stretch;
+  padding: 3px 4px;
+  color: #3d3214;
+  filter: var(--bb-drop);
+}
+
+/* Code: 竹简 slats between two poles. */
+html[data-skin='bamboo'] .md pre {
+  border-width: 5px 12px;
+  border-image: var(--bb-jian) 10 10 / 10px stretch round;
+  background: var(--bb-slats), #f3e9c6;
+  background-clip: padding-box;
+  overflow: visible;
+  filter: var(--bb-drop);
+}
+html[data-skin='bamboo'] .md pre .code-head {
+  border-bottom: 1px solid rgba(138, 90, 42, 0.35);
+  font-family: var(--font-display);
+  color: #3a7029;
+}
+
+/* Composer: a larger 竹简 on thick poles. */
+html[data-skin='bamboo'] .composer {
+  border-width: 8px 16px;
+  border-image: var(--bb-jian-lg) 13 13 / 13px 15px stretch round;
+  background: var(--bb-slats), #f6eecf;
+  background-clip: padding-box;
+  filter: var(--bb-drop);
+}
+html[data-skin='bamboo'] .composer:focus-within {
+  filter: drop-shadow(0 0 1px #4c8a3a) var(--bb-drop);
+}
+
+/* Approval: the scroll turned sideways, tied with a red cord. */
+html[data-skin='bamboo'] :is(.tool.waiting, .perm-standalone) {
+  border-width: 11px 6px;
+  border-image: var(--bb-jian-h) 10 12 fill / 11px 12px round stretch;
+  filter: drop-shadow(0 6px 14px rgba(120, 90, 20, 0.3));
+}
+html[data-skin='bamboo'] .perm {
+  background: none;
+  border-top: 1px dashed rgba(138, 90, 42, 0.4);
+}
+html[data-skin='bamboo'] .perm .perm-q {
+  font-family: var(--font-display);
+  font-size: 14.5px;
+  color: #3a7029;
+}
+
+/* Cards, menus and dialogs: four stalks lashed at the corners. */
+html[data-skin='bamboo'] :is(.tool, .plan, .popover, .modal, .toast, .starter, .skin-card) {
+  border-width: 9px;
+  border-image: var(--bb-frame) 12 fill / 12px round;
+}
+html[data-skin='bamboo'] :is(.tool, .plan, .starter, .skin-card) {
+  filter: var(--bb-drop);
+}
+html[data-skin='bamboo'] :is(.popover, .modal, .toast) {
+  filter: var(--bb-drop-lg);
+}
+html[data-skin='bamboo'] .tool {
+  overflow: visible;
+}
+html[data-skin='bamboo'] .tool-body {
+  border-top: 1px dashed rgba(76, 138, 58, 0.35);
+}
+html[data-skin='bamboo'] .plan-head {
+  font-family: var(--font-display);
+}
+html[data-skin='bamboo'] .starter {
+  padding: 2px 4px;
+}
+html[data-skin='bamboo'] .starter:hover {
+  transform: translateY(-2px);
+  filter: var(--bb-drop-lg);
+}
+html[data-skin='bamboo'] .skin-card {
+  padding: 0 0 2px;
+}
+html[data-skin='bamboo'] .skin-card.on {
+  filter: drop-shadow(0 0 1px #3a7029) drop-shadow(0 0 1px #3a7029) var(--bb-drop);
+}
+html[data-skin='bamboo'] .skin-swatch {
+  border-radius: 0;
+}
+
+/* Tables and settings panels: a thinner stalk frame. */
+html[data-skin='bamboo'] .md table {
+  width: fit-content;
+  border-collapse: separate;
+  border-spacing: 0;
+  border-width: 9px;
+  border-image: var(--bb-frame-thin) 12 fill / 12px round;
+}
+html[data-skin='bamboo'] .md th,
+html[data-skin='bamboo'] .md td {
+  border: none;
+  border-bottom: 1px solid rgba(76, 138, 58, 0.3);
+}
+html[data-skin='bamboo'] .md td + td,
+html[data-skin='bamboo'] .md th + th {
+  border-left: 1px solid rgba(76, 138, 58, 0.3);
+}
+html[data-skin='bamboo'] .md tr:last-child td {
+  border-bottom: none;
+}
+html[data-skin='bamboo'] .md th {
+  background: none;
+  font-family: var(--font-display);
+  color: #3a7029;
+}
+html[data-skin='bamboo'] .panel {
+  border-width: 9px;
+  border-image: var(--bb-frame-thin) 12 fill / 12px round;
+  padding: 0 8px;
+}

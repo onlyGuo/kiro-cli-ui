@@ -1,15 +1,71 @@
 import { LogIn, LogOut, Plus, Trash2 } from 'lucide-react'
-import { useState } from 'react'
-import type { Prefs } from '../../../../shared/ipc'
+import { useEffect, useState } from 'react'
+import type { ComputerStatus, Prefs } from '../../../../shared/ipc'
 import { Smart } from '../../components/Smart'
 import { Field, Seg, Spinner, Switch } from '../../components/ui'
 import { api, cli } from '../../lib/api'
 import { openTerminal, set, toast, useStore } from '../../lib/store'
 import { Loading, ReloadBtn, Section, parseJson, runAction, useAsync } from './common'
 import { useT } from '../../lib/i18n'
+import { SKINS } from '../../lib/skins'
 
 async function savePrefs(patch: Partial<Prefs>) {
   set({ prefs: await api.prefs.set(patch) })
+}
+
+
+function ComputerUse() {
+  const t = useT()
+  const on = useStore((s) => !!s.prefs?.computerUse)
+  const [status, setStatus] = useState<ComputerStatus | null>(null)
+  const refresh = () => api.computer.status().then(setStatus)
+  useEffect(() => {
+    refresh()
+    // Permissions change in System Settings; re-check when the user comes back.
+    window.addEventListener('focus', refresh)
+    return () => window.removeEventListener('focus', refresh)
+  }, [])
+  if (status && !status.supported) return null
+  const perm = (ok: boolean, kind: 'accessibility' | 'screen') =>
+    ok ? (
+      <span className="pill ok">
+        <span className="dot" />
+        {t('Allowed')}
+      </span>
+    ) : (
+      <button className="btn sm" onClick={() => api.computer.request(kind).then(refresh)}>
+        {t('Allow…')}
+      </button>
+    )
+  return (
+    <>
+      <h3>{t('Computer use')}</h3>
+      <div className="panel">
+        <Field
+          label={t('Let the agent see and operate this Mac')}
+          desc={t('Adds screenshot, click, type, key and scroll tools to sessions. Each action asks for approval under your approval policy. Applies to sessions you start or open from now on.')}
+        >
+          <Switch
+            on={on}
+            onChange={async (v) => {
+              await savePrefs({ computerUse: v })
+              if (v) toast(t('Computer use is on for sessions you start or open from now on.'))
+            }}
+          />
+        </Field>
+        {on && status && (
+          <>
+            <Field label={t('Screen Recording')} desc={t('Needed for screenshots. macOS may ask you to restart Super Claude after allowing it.')}>
+              {perm(status.screen === 'granted', 'screen')}
+            </Field>
+            <Field label={t('Accessibility')} desc={t('Needed to move the mouse, click and type.')}>
+              {perm(status.accessibility, 'accessibility')}
+            </Field>
+          </>
+        )}
+      </div>
+    </>
+  )
 }
 
 export function GeneralTab() {
@@ -85,18 +141,39 @@ export function GeneralTab() {
           />
         </Field>
       </div>
+      <ComputerUse />
       <h3>{t('Appearance')}</h3>
       <div className="panel">
-        <Field label={t('Theme')}>
-          <Seg
-            value={prefs.theme}
-            onChange={(v) => savePrefs({ theme: v })}
-            options={[
-              { value: 'system', label: t('System') },
-              { value: 'light', label: t('Light') },
-              { value: 'dark', label: t('Dark') }
-            ]}
-          />
+        <div className="field" style={{ display: 'block' }}>
+          <div className="field-label">{t('Skin')}</div>
+          <div className="field-desc">{t('A complete look with its own colours, background, border and motion. Skins keep their own light or dark tone.')}</div>
+          <div className="skin-grid">
+            {SKINS.map((s) => (
+              <button key={s.id} className={`skin-card ${prefs.skin === s.id ? 'on' : ''}`} onClick={() => savePrefs({ skin: s.id })}>
+                <span className="skin-swatch" style={{ background: s.preview }} />
+                <span className="skin-name">{t(s.name)}</span>
+                <span className="skin-desc">{t(s.desc)}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+        {prefs.skin !== 'none' && (
+          <Field label={t('Animate skin background')} desc={t('Falling leaves, petals, rain and code rain. Turn off to save battery.')}>
+            <Switch on={prefs.skinMotion} onChange={(v) => savePrefs({ skinMotion: v })} />
+          </Field>
+        )}
+        <Field label={t('Theme')} desc={prefs.skin !== 'none' ? t('The current skin sets its own tone. Choose “No skin” to use this.') : undefined}>
+          <div style={prefs.skin !== 'none' ? { opacity: 0.45, pointerEvents: 'none' } : undefined}>
+            <Seg
+              value={prefs.theme}
+              onChange={(v) => savePrefs({ theme: v })}
+              options={[
+                { value: 'system', label: t('System') },
+                { value: 'light', label: t('Light') },
+                { value: 'dark', label: t('Dark') }
+              ]}
+            />
+          </div>
         </Field>
         <Field label={t('Font size')}>
           <Seg

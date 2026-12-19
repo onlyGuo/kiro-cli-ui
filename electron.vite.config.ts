@@ -3,7 +3,13 @@ import react from '@vitejs/plugin-react'
 
 export default defineConfig({
   main: {
-    build: { rollupOptions: { external: ['node-pty'] } }
+    build: {
+      rollupOptions: {
+        external: ['node-pty'],
+        // computer-mcp runs as its own process; see src/main/computer-mcp.ts.
+        input: { index: 'src/main/index.ts', 'computer-mcp': 'src/main/computer-mcp.ts' }
+      }
+    }
   },
   preload: {
     build: {

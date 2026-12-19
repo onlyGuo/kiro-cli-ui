@@ -138,7 +138,7 @@ function Header({ session, cwd }: { session: SessionState | null; cwd: string | 
             }}
             title={session ? t('Double-click to rename') : undefined}
           >
-            {session ? session.title || t('New chat') : cwd ? basename(cwd) : 'Super Claude'}
+            {session ? session.title || t('New chat') : cwd ? ws?.name || basename(cwd) : 'Super Claude'}
           </div>
         )}
         {cwd && (
@@ -245,6 +245,7 @@ function Empty({ cwd }: { cwd: string | null }) {
   const cliInfo = useStore((s) => s.cli)
   const conn = useStore((s) => (cwd ? s.conns[s.connByCwd[cwd]] : undefined))
   const [starting, setStarting] = useState(false)
+  const wsName = useStore((s) => s.prefs?.workspaces.find((w) => w.path === cwd)?.name)
   if (cliInfo && !cliInfo.path) {
     return (
       <div className="empty">
@@ -284,7 +285,7 @@ function Empty({ cwd }: { cwd: string | null }) {
       <div className="logo">
         <Sparkles size={24} />
       </div>
-      <h1>{cwd ? t('What should we build in {name}?', { name: basename(cwd) }) : t("Let's build")}</h1>
+      <h1>{cwd ? t('What should we build in {name}?', { name: wsName || basename(cwd) }) : t("Let's build")}</h1>
       {conn?.status === 'error' || conn?.status === 'closed' ? (
         <div className="notice error" style={{ maxWidth: 640 }}>
           <div className="grow">

@@ -7,12 +7,15 @@ const DEFAULTS: Prefs = {
   cliPath: null,
   language: 'system',
   theme: 'system',
+  skin: 'none',
+  skinMotion: true,
   workspaces: [],
   approvalPreset: 'ask',
   sandbox: 'default',
   showThoughts: true,
   fontSize: 14,
-  sendWith: 'enter'
+  sendWith: 'enter',
+  computerUse: false
 }
 
 let cache: Prefs | null = null

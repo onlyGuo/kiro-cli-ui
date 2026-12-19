@@ -127,6 +127,10 @@ code {
 .sidebar {
   width: 264px;
   flex: none;
+  /* Above the main area, so sidebar menus that overhang it stay on top and
+     clickable, also when a skin makes the sidebar a stacking context. */
+  position: relative;
+  z-index: 2;
   background: var(--bg-side);
   border-right: 1px solid var(--border);
   display: flex;
@@ -568,8 +572,13 @@ pre.out {
 .ws-head .ws-actions {
   display: none;
 }
-.ws-head:hover .ws-actions {
+.ws-head:hover .ws-actions,
+.ws-head.menu-open .ws-actions {
   display: flex;
+}
+/* Keep the row's actions (and so its open menu) visible after the pointer leaves the row. */
+.ws-head.menu-open {
+  background: var(--bg-hover);
 }
 .ws-head.current {
   color: var(--fg);
@@ -601,11 +610,16 @@ pre.out {
 .sess .sess-actions {
   display: none;
 }
-.sess:hover .sess-actions {
+.sess:hover .sess-actions,
+.sess.menu-open .sess-actions {
   display: flex;
 }
-.sess:hover .time {
+.sess:hover .time,
+.sess.menu-open .time {
   display: none;
+}
+.sess.menu-open {
+  background: var(--bg-hover);
 }
 .sess input {
   height: 24px;
@@ -1879,4 +1893,231 @@ pre.out {
 .process > .notice {
   margin: 2px 0;
   padding: 4px 8px;
+}
+
+/* ---------- motion ---------- */
+/* Skins swap the keyframes through --enter-anim and --word-anim. */
+
+:root {
+  --ease-out: cubic-bezier(0.22, 0.8, 0.24, 1);
+  --ease-spring: cubic-bezier(0.34, 1.4, 0.5, 1);
+  --enter-anim: rise-in;
+  --enter-dur: 0.42s;
+  --word-anim: word-in;
+  --word-dur: 0.6s;
+}
+
+@keyframes rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes word-in {
+  from {
+    opacity: 0;
+    filter: blur(3px);
+  }
+  to {
+    opacity: 1;
+    filter: none;
+  }
+}
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes pop-in-up {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes modal-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateX(16px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes slide-in-right {
+  from {
+    opacity: 0;
+    transform: translateX(24px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes caret-pulse {
+  0%,
+  100% {
+    opacity: 0.25;
+    transform: scale(0.8);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.enter {
+  animation: var(--enter-anim) var(--enter-dur) var(--ease-out) both;
+}
+.enter-soft,
+.fade-img {
+  animation: fade-in 0.3s ease-out both;
+}
+.fw {
+  animation: var(--word-anim) var(--word-dur) ease-out both;
+}
+
+/* A soft caret after the last word while text streams in. */
+.md.streaming > :last-child::after {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-left: 4px;
+  border-radius: 50%;
+  background: var(--accent);
+  vertical-align: middle;
+  animation: caret-pulse 1.1s ease-in-out infinite;
+}
+.md.streaming > pre:last-child::after,
+.md.streaming > ul:last-child::after,
+.md.streaming > ol:last-child::after,
+.md.streaming > table:last-child::after {
+  display: none;
+}
+
+.popover {
+  animation: pop-in 0.16s var(--ease-out) both;
+  transform-origin: top center;
+}
+.popover.up {
+  animation-name: pop-in-up;
+  transform-origin: bottom center;
+}
+.overlay {
+  animation: fade-in 0.18s ease-out both;
+}
+.modal {
+  animation: modal-in 0.26s var(--ease-out) both;
+}
+.toast {
+  animation: toast-in 0.32s var(--ease-out) both;
+}
+.inspector {
+  animation: slide-in-right 0.28s var(--ease-out) both;
+}
+.settings-body > *,
+.empty > * {
+  animation: rise-in 0.45s var(--ease-out) both;
+}
+.empty > :nth-child(2) {
+  animation-delay: 0.05s;
+}
+.empty > :nth-child(3) {
+  animation-delay: 0.1s;
+}
+.empty > :nth-child(4) {
+  animation-delay: 0.15s;
+}
+.thought[open] .thought-body,
+.tool-body,
+.steps-toggle + .process {
+  animation: fade-in 0.25s ease-out both;
+}
+.sess,
+.ws-head {
+  animation: fade-in 0.3s ease-out both;
+}
+.transcript > .column {
+  animation: fade-in 0.3s ease-out both;
+}
+
+.btn,
+.icon-btn,
+.chip,
+.nav-item,
+.menu-item,
+.sess,
+.ws-head,
+.starter,
+.seg button,
+.send {
+  transition:
+    background-color 0.16s ease,
+    color 0.16s ease,
+    border-color 0.16s ease,
+    box-shadow 0.2s ease,
+    transform 0.12s ease,
+    opacity 0.16s ease;
+}
+.btn:active,
+.icon-btn:active,
+.send:active,
+.starter:active {
+  transform: scale(0.97);
+}
+.composer {
+  transition:
+    border-color 0.2s ease,
+    box-shadow 0.25s ease;
+}
+.composer:focus-within {
+  box-shadow:
+    0 0 0 3px var(--accent-soft),
+    0 6px 22px rgba(0, 0, 0, 0.06);
+}
+.msg-agent .msg-actions,
+.msg-user .msg-actions {
+  transition: opacity 0.2s ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }

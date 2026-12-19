@@ -1,7 +1,7 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, shell, type MenuItemConstructorOptions } from 'electron'
+import { app, BrowserWindow, desktopCapturer, dialog, ipcMain, Menu, nativeTheme, shell, systemPreferences, type MenuItemConstructorOptions } from 'electron'
 import { writeFileSync, existsSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
-import type { AcpEvent, ConnectOptions, MenuAction, Prefs, PtySpawnOptions, RpcError, RpcResult } from '../shared/ipc'
+import type { AcpEvent, ComputerStatus, ConnectOptions, McpServerSpec, MenuAction, Prefs, PtySpawnOptions, RpcError, RpcResult } from '../shared/ipc'
 import { AcpConnection } from './acp'
 import { cliInfo, loadShellPath, runCli } from './cli'
 import { globalKiroDir, kiroTree, listWorkspaceFiles, readKiroFile, writeKiroFile, assertAllowed } from './files'
@@ -293,6 +293,49 @@ function registerIpc() {
   })
   ipcMain.handle('shell:openExternal', (_e, url: string) => {
     if (typeof url === 'string' && /^https?:\/\//i.test(url)) return shell.openExternal(url)
+  })
+  // ---- Computer use ---------------------------------------------------------
+  ipcMain.handle('computer:server', (): McpServerSpec | null => {
+    if (process.platform !== 'darwin') return null
+    return {
+      name: 'computer',
+      command: process.execPath,
+      args: [join(import.meta.dirname, 'computer-mcp.js')],
+      env: [
+        { name: 'ELECTRON_RUN_AS_NODE', value: '1' },
+        { name: 'SUPER_CLAUDE_COMPUTER_MCP', value: '1' }
+      ]
+    }
+  })
+  ipcMain.handle('computer:status', (): ComputerStatus => {
+    if (process.platform !== 'darwin') return { supported: false, accessibility: false, screen: 'unknown' }
+    return {
+      supported: true,
+      accessibility: systemPreferences.isTrustedAccessibilityClient(false),
+      screen: systemPreferences.getMediaAccessStatus('screen')
+    }
+  })
+  ipcMain.handle('computer:request', async (_e, kind: 'accessibility' | 'screen') => {
+    if (process.platform !== 'darwin') return
+    if (kind === 'accessibility') {
+      // Shows the system prompt the first time; afterwards open the pane.
+      if (!systemPreferences.isTrustedAccessibilityClient(true)) {
+        await shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility')
+      }
+      return
+    }
+    // Asking for sources registers the app and shows the prompt the first time.
+    await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 1, height: 1 } }).catch(() => {})
+    if (systemPreferences.getMediaAccessStatus('screen') !== 'granted') {
+      await shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture')
+    }
+  })
+  // Native blur behind the page, for glass skins. macOS only.
+  ipcMain.handle('window:vibrancy', (_e, on: boolean) => {
+    if (!win || process.platform !== 'darwin') return false
+    win.setVibrancy(on ? 'under-window' : null)
+    win.setBackgroundColor(on ? '#00000000' : nativeTheme.shouldUseDarkColors ? '#111113' : '#ffffff')
+    return on
   })
   ipcMain.handle('shell:reveal', (_e, p: string) => {
     // Reveal only; never open, since paths may come from agent output.

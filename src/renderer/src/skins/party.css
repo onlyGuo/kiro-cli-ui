@@ -1,0 +1,587 @@
+/* ======================================================================
+   党政风 Party and government
+   A red lacquer plaque with gold rules and gold stars at the corners, a
+   red silk bow on top. Buttons are red with gold edges and a star, the
+   send button is a gold star on red, switches slide a gold star.
+   ====================================================================== */
+
+html[data-skin='party'] {
+  --skin-bg: linear-gradient(180deg, #fff8ef, #fdf0e0);
+  --bg: #fffdf9;
+  --bg-main: rgba(255, 252, 246, 0.62);
+  --bg-side: rgba(253, 244, 232, 0.9);
+  --bg-elev: rgba(255, 255, 255, 0.96);
+  --bg-sunk: rgba(252, 238, 222, 0.7);
+  --bg-hover: rgba(200, 16, 46, 0.06);
+  --bg-active: rgba(200, 16, 46, 0.11);
+  --fg: #2a1612;
+  --fg-2: #5c3a32;
+  --fg-3: #957569;
+  --border: rgba(200, 16, 46, 0.16);
+  --border-strong: rgba(200, 16, 46, 0.3);
+  --shadow: 0 10px 30px rgba(120, 10, 20, 0.16), 0 1px 3px rgba(120, 10, 20, 0.1);
+  --code-bg: rgba(253, 244, 232, 0.92);
+  --accent: #c8102e;
+  --accent-strong: #a50d24;
+  --accent-soft: rgba(200, 16, 46, 0.11);
+  --gold: #e0a92a;
+  --font-display: 'Songti SC', 'STSong', 'SimSun', serif;
+  --logo-bg: linear-gradient(160deg, #e8303f, #a50d24);
+  --enter-dur: 0.5s;
+  --corner-size: 22px;
+  --corner-off: -18px;
+  --corner-color: #ffd35a;
+  --red: linear-gradient(180deg, #e3243b, #b00d26);
+}
+html[data-skin='party'] .sidebar {
+  --bg-side: linear-gradient(180deg, rgba(200, 16, 46, 0.97), rgba(150, 10, 32, 0.97));
+  --fg: #fff4d6;
+  --fg-2: #ffe2a3;
+  --fg-3: #f1c27a;
+  --bg-hover: rgba(255, 220, 120, 0.12);
+  --bg-active: rgba(255, 220, 120, 0.22);
+  --border: rgba(242, 193, 78, 0.4);
+  background: var(--bg-side);
+  border-right: 3px solid var(--gold);
+  color: var(--fg);
+}
+html[data-skin='party'] .header {
+  background: linear-gradient(90deg, rgba(200, 16, 46, 0.06), transparent 60%);
+  border-bottom: 2px solid var(--gold);
+}
+html[data-skin='party'] .header-title {
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: #a50d24;
+}
+html[data-skin='party'] .empty h1 {
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: #a50d24;
+}
+html[data-skin='party'] .settings-body h2,
+html[data-skin='party'] .md h1,
+html[data-skin='party'] .md h2 {
+  color: #a50d24;
+  font-weight: 700;
+}
+html[data-skin='party'] .md h2 {
+  border-left: 4px solid var(--accent);
+  padding-left: 8px;
+}
+/* The motto banner: a red silk strip with gold edges at the foot of the sidebar. */
+.skin-slogan {
+  margin: 6px 10px 10px;
+  padding: 9px 8px;
+  text-align: center;
+  font: 700 15px/1.3 'Songti SC', 'STSong', 'SimSun', serif;
+  letter-spacing: 0.18em;
+  color: #ffe08a;
+  background: linear-gradient(180deg, #e3243b, #b00d26);
+  border-top: 2px solid #f2c14e;
+  border-bottom: 2px solid #f2c14e;
+  border-radius: 3px;
+  box-shadow:
+    0 4px 14px rgba(120, 0, 20, 0.35),
+    inset 0 1px 0 rgba(255, 255, 255, 0.2);
+  text-shadow: 0 1px 1px rgba(80, 0, 10, 0.6);
+  overflow: hidden;
+  white-space: nowrap;
+}
+/* The emblem leads the slogan. */
+.skin-slogan::before {
+  content: '';
+  display: inline-block;
+  width: 18px;
+  height: 18px;
+  margin-right: 0.5em;
+  vertical-align: -3px;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100' width='100' height='100'%3E%3Cpath d='M21.72 74.28A40 40 0 1 0 37.64 7.96A31.5 31.5 0 1 1 25.10 60.19Z' fill='rgb(255,211,90)'/%3E%3Cpath d='M22.21 68.84L11.41 83.24' stroke='rgb(255,211,90)' stroke-width='8.99' stroke-linecap='round'/%3E%3Cpath d='M24.01 66.44L20.71 70.84' stroke='rgb(255,211,90)' stroke-width='15.99'/%3E%3Cpath d='M38 39L83 86' stroke='rgb(190,18,40)' stroke-width='13' stroke-linecap='square'/%3E%3Cg transform='translate(31.5 32.5) rotate(46)'%3E%3Cpath d='M-10.5 -19.5H10.5V8.5L7.5 15.5H-7.5L-10.5 8.5Z' fill='rgb(190,18,40)'/%3E%3C/g%3E%3Cpath d='M38 39L83 86' stroke='rgb(255,211,90)' stroke-width='8' stroke-linecap='square'/%3E%3Cg transform='translate(31.5 32.5) rotate(46)'%3E%3Cpath d='M-8.0 -17.0H8.0V6.0L5.0 13.0H-5.0L-8.0 6.0Z' fill='rgb(255,211,90)'/%3E%3C/g%3E%3C/svg%3E") center / contain no-repeat;
+}
+.skin-slogan span {
+  display: inline-block;
+  animation: slogan-in 0.8s var(--ease-out) both;
+}
+@keyframes slogan-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+    letter-spacing: 0.4em;
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+html[data-skin='party'] .skin-veil {
+  background: radial-gradient(ellipse at 50% -10%, rgba(242, 193, 78, 0.18), transparent 55%);
+}
+
+/* Only the band around the window shows; the app covers the rest. */
+html[data-skin='party'] .skin-window::after {
+  content: '';
+  box-shadow:
+    inset 0 0 0 1px var(--gold),
+    inset 0 3px 0 0 var(--accent);
+}
+html[data-skin='party'] .corner svg {
+  filter: drop-shadow(0 0 4px rgba(255, 211, 90, 0.8));
+}
+html[data-skin='party'] .corner {
+  display: none;
+}
+
+@keyframes bow-sway {
+  50% {
+    transform: rotate(1.5deg);
+  }
+}
+
+/* ---------- controls ---------- */
+
+html[data-skin='party'] .btn {
+  border-radius: 3px;
+  border: 1px solid #c8102e;
+  background: #fffdf9;
+  color: #a50d24;
+  font-weight: 600;
+  box-shadow:
+    inset 0 0 0 2px #fffdf9,
+    inset 0 0 0 3px rgba(224, 169, 42, 0.6);
+}
+html[data-skin='party'] .btn:hover {
+  background: #fff3e6;
+}
+html[data-skin='party'] .btn.accent {
+  background: var(--red);
+  color: #ffe08a;
+  border-color: #e0a92a;
+  box-shadow:
+    inset 0 0 0 2px #b00d26,
+    inset 0 0 0 3px rgba(255, 211, 90, 0.7),
+    0 3px 8px rgba(176, 13, 38, 0.35);
+  text-shadow: 0 1px 1px rgba(80, 0, 10, 0.5);
+}
+html[data-skin='party'] .btn.accent::before {
+  content: '★';
+  color: #ffd35a;
+  font-size: 11px;
+}
+html[data-skin='party'] .btn.accent:hover {
+  background: linear-gradient(180deg, #f03048, #c01030);
+}
+html[data-skin='party'] .icon-btn:hover,
+html[data-skin='party'] .chip:hover {
+  background: rgba(200, 16, 46, 0.08);
+  box-shadow: inset 0 -2px 0 var(--gold);
+}
+/* Send: a gold star on a red disc. */
+html[data-skin='party'] .send {
+  width: 38px;
+  height: 38px;
+  background: var(--red);
+  box-shadow:
+    inset 0 0 0 2px #b00d26,
+    inset 0 0 0 3.5px #ffd35a,
+    0 3px 10px rgba(176, 13, 38, 0.4);
+  color: #ffd35a;
+}
+html[data-skin='party'] .send svg {
+  display: none;
+}
+html[data-skin='party'] .send::after {
+  content: '★';
+  font-size: 20px;
+  line-height: 1;
+  text-shadow: 0 0 6px rgba(255, 211, 90, 0.7);
+}
+html[data-skin='party'] .send.stop::after {
+  content: '■';
+  font-size: 13px;
+}
+html[data-skin='party'] .send:not(:disabled):hover::after {
+  display: inline-block;
+  animation: spin 1.2s linear infinite;
+}
+html[data-skin='party'] .switch {
+  width: 42px;
+  height: 22px;
+  background: #f4e4d4;
+  box-shadow: inset 0 0 0 1px rgba(200, 16, 46, 0.4);
+}
+html[data-skin='party'] .switch.on {
+  background: var(--red);
+  box-shadow: inset 0 0 0 1px #e0a92a;
+}
+html[data-skin='party'] .switch::after {
+  content: '★';
+  width: 18px;
+  height: 18px;
+  display: grid;
+  place-items: center;
+  font-size: 13px;
+  color: #b00d26;
+  background: #fff;
+  transition:
+    left 0.3s var(--ease-out),
+    transform 0.5s var(--ease-out);
+}
+html[data-skin='party'] .switch.on::after {
+  left: 22px;
+  color: #b00d26;
+  background: #ffd35a;
+  transform: rotate(144deg);
+}
+html[data-skin='party'] .seg {
+  border-radius: 3px;
+  border-color: rgba(200, 16, 46, 0.35);
+}
+html[data-skin='party'] .seg button {
+  border-radius: 2px;
+}
+html[data-skin='party'] .seg button.on {
+  background: var(--red);
+  color: #ffe08a;
+}
+
+/* ---------- conversation ---------- */
+
+html[data-skin='party'] .composer {
+  border-radius: 4px;
+  border: 1px solid rgba(200, 16, 46, 0.35);
+  border-top: 3px solid #c8102e;
+  box-shadow:
+    inset 0 1px 0 #e0a92a,
+    0 8px 22px rgba(120, 10, 20, 0.1);
+}
+/* User messages read like an official memo with a red header rule. */
+html[data-skin='party'] .msg-user .bubble {
+  border-radius: 2px;
+  border: 1px solid rgba(200, 16, 46, 0.25);
+  border-top: 3px solid #c8102e;
+  background: #fffdf9;
+  box-shadow: inset 0 1px 0 #e0a92a;
+}
+html[data-skin='party'] .md pre {
+  border-radius: 2px;
+  border-left: 3px solid #c8102e;
+}
+html[data-skin='party'] .md hr {
+  border: none;
+  height: 14px;
+  background:
+    linear-gradient(#c8102e, #c8102e) center / 100% 2px no-repeat;
+  position: relative;
+  overflow: visible;
+}
+html[data-skin='party'] .md hr::after {
+  content: '★';
+  position: absolute;
+  left: 50%;
+  top: -3px;
+  margin-left: -10px;
+  width: 20px;
+  text-align: center;
+  color: #c8102e;
+  background: var(--bg);
+  font-size: 13px;
+}
+
+/* ---------- welcome, popovers, dialogs ---------- */
+
+html[data-skin='party'] .logo {
+  border-radius: 50%;
+  box-shadow:
+    inset 0 0 0 2px #a50d24,
+    inset 0 0 0 4px #ffd35a,
+    0 6px 16px rgba(176, 13, 38, 0.35);
+  color: #ffd35a;
+}
+html[data-skin='party'] .logo svg {
+  display: none;
+}
+/* 党徽: the gold hammer and sickle on the red disc. */
+html[data-skin='party'] .logo::after {
+  content: '';
+  width: 34px;
+  height: 34px;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100' width='100' height='100'%3E%3Cpath d='M21.72 74.28A40 40 0 1 0 37.64 7.96A31.5 31.5 0 1 1 25.10 60.19Z' fill='rgb(255,211,90)'/%3E%3Cpath d='M22.21 68.84L11.41 83.24' stroke='rgb(255,211,90)' stroke-width='8.99' stroke-linecap='round'/%3E%3Cpath d='M24.01 66.44L20.71 70.84' stroke='rgb(255,211,90)' stroke-width='15.99'/%3E%3Cpath d='M38 39L83 86' stroke='rgb(190,18,40)' stroke-width='13' stroke-linecap='square'/%3E%3Cg transform='translate(31.5 32.5) rotate(46)'%3E%3Cpath d='M-10.5 -19.5H10.5V8.5L7.5 15.5H-7.5L-10.5 8.5Z' fill='rgb(190,18,40)'/%3E%3C/g%3E%3Cpath d='M38 39L83 86' stroke='rgb(255,211,90)' stroke-width='8' stroke-linecap='square'/%3E%3Cg transform='translate(31.5 32.5) rotate(46)'%3E%3Cpath d='M-8.0 -17.0H8.0V6.0L5.0 13.0H-5.0L-8.0 6.0Z' fill='rgb(255,211,90)'/%3E%3C/g%3E%3C/svg%3E") center / contain no-repeat;
+}
+html[data-skin='party'] .starter {
+  border-radius: 2px;
+  border-color: rgba(200, 16, 46, 0.2);
+  border-left: 3px solid #c8102e;
+}
+html[data-skin='party'] .popover,
+html[data-skin='party'] .modal,
+html[data-skin='party'] .toast,
+html[data-skin='party'] .panel {
+  border-radius: 3px;
+  border-color: rgba(224, 169, 42, 0.6);
+}
+/* Dialog titles: a red memo header with a double red rule. */
+html[data-skin='party'] .modal > div:first-child {
+  color: #c8102e;
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 17px;
+  text-align: center;
+  letter-spacing: 0.1em;
+  border-bottom: 3px double #c8102e !important;
+}
+html[data-skin='party'] .menu-item:hover,
+html[data-skin='party'] .menu-item.sel {
+  background: rgba(200, 16, 46, 0.07);
+  box-shadow: inset 3px 0 0 #c8102e;
+}
+
+html[data-skin='party'] ::-webkit-scrollbar-thumb {
+  background: linear-gradient(90deg, #a50d24, #e3243b 50%, #a50d24) content-box;
+}
+
+html[data-skin='party'] .sess.active,
+html[data-skin='party'] .nav-item.active {
+  background: linear-gradient(90deg, rgba(255, 211, 90, 0.3), rgba(255, 211, 90, 0.12));
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 211, 90, 0.7),
+    inset 3px 0 0 #ffd35a;
+  border-radius: 2px;
+}
+html[data-skin='party'] .ws-head > .grow::before {
+  content: '★ ';
+  color: #ffd35a;
+}
+
+/* ======================================================================
+   Block outlines. 9-slice SVG border-images.
+     cards, menus   红头文件: paper with a red double rule across the top
+     approval card  奖状: a red border, gold line, gold corner stars
+     user message   锦旗: red silk on a gold rod, swallowtail at the end
+     code block     a file with a red margin band
+     composer       红头文件 on a larger scale
+     buttons, rows  牌匾 plaques with notched corners and a double border
+   ====================================================================== */
+
+html[data-skin='party'] {
+  /* assets:begin */
+  --pt-doc: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 150 150' width='150' height='150'%3E%3Crect x='1' y='1' width='148' height='148' fill='%23fffdf9' fill-opacity='1'/%3E%3Crect x='1.5' y='1.5' width='147' height='147' fill='none' stroke='%23e0a92a' stroke-opacity='.65' stroke-width='1'/%3E%3Crect x='4.5' y='4.5' width='141' height='141' fill='none' stroke='%23e0a92a' stroke-opacity='.35' stroke-width='.6'/%3E%3Crect x='1' y='1' width='148' height='3.2' fill='%23c8102e'/%3E%3Crect x='1' y='5.6' width='148' height='1' fill='%23c8102e'/%3E%3C/svg%3E");
+  --pt-doc-thin: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 150 150' width='150' height='150'%3E%3Crect x='1' y='1' width='148' height='148' fill='%23fffaf2' fill-opacity='1'/%3E%3Crect x='1.5' y='1.5' width='147' height='147' fill='none' stroke='%23e0a92a' stroke-opacity='.65' stroke-width='1'/%3E%3Crect x='4.5' y='4.5' width='141' height='141' fill='none' stroke='%23e0a92a' stroke-opacity='.35' stroke-width='.6'/%3E%3Crect x='1' y='1' width='148' height='3.2' fill='%23c8102e'/%3E%3Crect x='1' y='5.6' width='148' height='1' fill='%23c8102e'/%3E%3C/svg%3E");
+  --pt-award: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 150 150' width='150' height='150'%3E%3Crect x='0' y='0' width='150' height='150' fill='%23c8102e'/%3E%3Crect x='0' y='0' width='150' height='2' fill='%23e3243b'/%3E%3Crect x='0' y='148' width='150' height='2' fill='%23a50d24'/%3E%3Crect x='7' y='7' width='136' height='136' fill='%23fffdf9'/%3E%3Crect x='5.5' y='5.5' width='139' height='139' fill='none' stroke='%23ffd35a' stroke-width='1.4'/%3E%3Crect x='9.5' y='9.5' width='131' height='131' fill='none' stroke='%23c8102e' stroke-opacity='.5' stroke-width='.7'/%3E%3Cpath d='M3.60 0.20L4.40 2.50L6.83 2.55L4.89 4.02L5.60 6.35L3.60 4.96L1.60 6.35L2.31 4.02L0.37 2.55L2.80 2.50Z' fill='%23ffd35a'/%3E%3Cpath d='M146.40 0.20L147.20 2.50L149.63 2.55L147.69 4.02L148.40 6.35L146.40 4.96L144.40 6.35L145.11 4.02L143.17 2.55L145.60 2.50Z' fill='%23ffd35a'/%3E%3Cpath d='M3.60 143.00L4.40 145.30L6.83 145.35L4.89 146.82L5.60 149.15L3.60 147.76L1.60 149.15L2.31 146.82L0.37 145.35L2.80 145.30Z' fill='%23ffd35a'/%3E%3Cpath d='M146.40 143.00L147.20 145.30L149.63 145.35L147.69 146.82L148.40 149.15L146.40 147.76L144.40 149.15L145.11 146.82L143.17 145.35L145.60 145.30Z' fill='%23ffd35a'/%3E%3C/svg%3E");
+  --pt-banner: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 60' width='120' height='60'%3E%3Cpath d='M12 1H119L103 30L119 59H12Z' fill='%23c8102e'/%3E%3Cpath d='M12 1H119L117.4 4H12Z' fill='%23e3243b'/%3E%3Cpath d='M12 3.4H117.8' stroke='%23ffd35a' stroke-width='.9'/%3E%3Cpath d='M12 56.6H117.8' stroke='%23ffd35a' stroke-width='.9'/%3E%3Cpath d='M116.3 6.5L101.6 30L116.3 53.5' fill='none' stroke='%23ffd35a' stroke-width='.9'/%3E%3Crect x='4.00' y='0' width='1.45' height='60' fill='%23a8781a'/%3E%3Crect x='5.40' y='0' width='1.45' height='60' fill='%23e0a92a'/%3E%3Crect x='6.80' y='0' width='1.45' height='60' fill='%23ffd35a'/%3E%3Crect x='8.20' y='0' width='1.45' height='60' fill='%23e0a92a'/%3E%3Crect x='9.60' y='0' width='1.45' height='60' fill='%23a8781a'/%3E%3C/svg%3E");
+  --pt-file: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 60' width='60' height='60'%3E%3Crect x='0' y='0' width='60' height='60' fill='%23fdf4e8'/%3E%3Crect x='.5' y='.5' width='59' height='59' fill='none' stroke='%23e0a92a' stroke-opacity='.55'/%3E%3Crect x='0' y='0' width='4' height='60' fill='%23c8102e'/%3E%3Crect x='5.5' y='0' width='1' height='60' fill='%23e0a92a'/%3E%3C/svg%3E");
+  --pt-btn: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 20' width='40' height='20'%3E%3Cpath d='M4.0 0.5H36.0L39.5 4.0V16.0L36.0 19.5H4.0L0.5 16.0V4.0Z' fill='%23fffdf9' fill-opacity='1' stroke='%23c8102e' stroke-width='1'/%3E%3Cpath d='M6.1 2.6H33.9L37.4 6.1V13.9L33.9 17.4H6.1L2.6 13.9V6.1Z' fill='none' stroke='%23e0a92a' stroke-width='.7'/%3E%3C/svg%3E");
+  --pt-btn-hover: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 20' width='40' height='20'%3E%3Cpath d='M4.0 0.5H36.0L39.5 4.0V16.0L36.0 19.5H4.0L0.5 16.0V4.0Z' fill='%23fff1e0' fill-opacity='1' stroke='%23c8102e' stroke-width='1'/%3E%3Cpath d='M6.1 2.6H33.9L37.4 6.1V13.9L33.9 17.4H6.1L2.6 13.9V6.1Z' fill='none' stroke='%23e0a92a' stroke-width='.7'/%3E%3C/svg%3E");
+  --pt-btn-red: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 20' width='40' height='20'%3E%3Cpath d='M4.0 0.5H36.0L39.5 4.0V16.0L36.0 19.5H4.0L0.5 16.0V4.0Z' fill='%23c8102e' fill-opacity='1' stroke='%23e0a92a' stroke-width='1'/%3E%3Cpath d='M6.1 2.6H33.9L37.4 6.1V13.9L33.9 17.4H6.1L2.6 13.9V6.1Z' fill='none' stroke='%23ffd35a' stroke-width='.7'/%3E%3C/svg%3E");
+  --pt-btn-red-hover: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 20' width='40' height='20'%3E%3Cpath d='M4.0 0.5H36.0L39.5 4.0V16.0L36.0 19.5H4.0L0.5 16.0V4.0Z' fill='%23e3243b' fill-opacity='1' stroke='%23e0a92a' stroke-width='1'/%3E%3Cpath d='M6.1 2.6H33.9L37.4 6.1V13.9L33.9 17.4H6.1L2.6 13.9V6.1Z' fill='none' stroke='%23ffd35a' stroke-width='.7'/%3E%3C/svg%3E");
+  --pt-btn-gold: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 20' width='40' height='20'%3E%3Cpath d='M4.0 0.5H36.0L39.5 4.0V16.0L36.0 19.5H4.0L0.5 16.0V4.0Z' fill='%23ffd35a' fill-opacity='.28' stroke='%23ffd35a' stroke-width='1'/%3E%3Cpath d='M6.1 2.6H33.9L37.4 6.1V13.9L33.9 17.4H6.1L2.6 13.9V6.1Z' fill='none' stroke='%23fff4d6' stroke-width='.7'/%3E%3C/svg%3E");
+  /* assets:end */
+  --pt-drop: drop-shadow(0 3px 7px rgba(120, 10, 20, 0.14));
+  --pt-drop-lg: drop-shadow(0 10px 22px rgba(120, 10, 20, 0.22));
+}
+
+html[data-skin='party'] .msg-user .bubble,
+html[data-skin='party'] .md pre,
+html[data-skin='party'] .md table,
+html[data-skin='party'] .tool,
+html[data-skin='party'] .plan,
+html[data-skin='party'] .composer,
+html[data-skin='party'] .popover,
+html[data-skin='party'] .modal,
+html[data-skin='party'] .toast,
+html[data-skin='party'] .panel,
+html[data-skin='party'] .starter,
+html[data-skin='party'] .skin-card,
+html[data-skin='party'] .btn,
+html[data-skin='party'] .btn:hover,
+html[data-skin='party'] .btn.accent,
+html[data-skin='party'] .btn.accent:hover,
+html[data-skin='party'] .sess,
+html[data-skin='party'] .sess.active,
+html[data-skin='party'] .nav-item,
+html[data-skin='party'] .nav-item.active {
+  border-radius: 0;
+  box-shadow: none;
+  backdrop-filter: none;
+  background: none;
+  border-color: transparent;
+  border-style: solid;
+}
+
+/* 牌匾: buttons and selected rows. */
+html[data-skin='party'] :is(.btn, .sess, .nav-item) {
+  border-width: 1px;
+  border-image: var(--pt-btn) 5 fill / 5px stretch;
+  transition:
+    border-image-source 0.15s ease,
+    transform 0.15s ease;
+}
+html[data-skin='party'] .btn {
+  padding: 0 14px;
+  filter: drop-shadow(0 1px 2px rgba(120, 10, 20, 0.15));
+}
+html[data-skin='party'] .btn:hover:not(:disabled) {
+  border-image-source: var(--pt-btn-hover);
+  transform: translateY(-1px);
+}
+html[data-skin='party'] .btn.accent,
+html[data-skin='party'] .btn.primary {
+  border-image-source: var(--pt-btn-red);
+  color: #ffe08a;
+  text-shadow: 0 1px 1px rgba(80, 0, 10, 0.5);
+  filter: drop-shadow(0 3px 5px rgba(176, 13, 38, 0.3));
+}
+html[data-skin='party'] .btn.accent:hover:not(:disabled),
+html[data-skin='party'] .btn.primary:hover:not(:disabled) {
+  border-image-source: var(--pt-btn-red-hover);
+}
+html[data-skin='party'] .btn.primary .kbd {
+  color: #ffe08a;
+  border-color: rgba(255, 224, 138, 0.5);
+  background: none;
+}
+html[data-skin='party'] .btn.ghost {
+  border-image-source: none;
+  filter: none;
+}
+html[data-skin='party'] .btn.ghost:hover:not(:disabled) {
+  border-image-source: var(--pt-btn-hover);
+}
+html[data-skin='party'] :is(.sess, .nav-item):not(.active) {
+  border-image-source: none;
+}
+html[data-skin='party'] :is(.sess, .nav-item):hover:not(.active) {
+  border-image-source: var(--pt-btn-gold);
+}
+html[data-skin='party'] :is(.sess, .nav-item).active {
+  border-image-source: var(--pt-btn-red-hover);
+  color: #ffe08a;
+  filter: drop-shadow(0 2px 3px rgba(60, 0, 10, 0.4));
+}
+html[data-skin='party'] .sess {
+  padding-right: 12px;
+}
+html[data-skin='party'] .sess.active .time {
+  color: #ffd98a;
+}
+/* The settings nav sits on paper, not on the red sidebar. */
+html[data-skin='party'] .settings-nav .nav-item:hover:not(.active) {
+  border-image-source: var(--pt-btn-hover);
+}
+
+/* 红头文件: tool cards, the plan, starters, skin cards, settings panels. */
+html[data-skin='party'] :is(.tool, .plan, .starter, .skin-card, .panel, .popover, .modal, .toast) {
+  border-width: 9px 6px 6px;
+  border-image: var(--pt-doc) 9 6 6 fill / 9px 6px 6px stretch;
+}
+html[data-skin='party'] :is(.tool, .plan, .starter, .skin-card) {
+  filter: var(--pt-drop);
+}
+html[data-skin='party'] :is(.popover, .modal, .toast) {
+  filter: var(--pt-drop-lg);
+}
+html[data-skin='party'] .panel {
+  border-image-source: var(--pt-doc-thin);
+  padding: 0 8px;
+}
+html[data-skin='party'] .tool {
+  overflow: visible;
+}
+html[data-skin='party'] .tool-body {
+  border-top: 1px solid rgba(224, 169, 42, 0.45);
+}
+html[data-skin='party'] .plan-head {
+  font-family: var(--font-display);
+  font-weight: 700;
+  color: #a50d24;
+}
+html[data-skin='party'] .starter {
+  padding: 4px 8px;
+}
+html[data-skin='party'] .starter:hover {
+  transform: translateY(-2px);
+  filter: var(--pt-drop-lg);
+}
+html[data-skin='party'] .skin-card {
+  padding: 0 0 2px;
+}
+html[data-skin='party'] .skin-card.on {
+  filter: drop-shadow(0 0 1px #c8102e) drop-shadow(0 0 1px #c8102e) var(--pt-drop);
+}
+html[data-skin='party'] .skin-swatch {
+  border-radius: 0;
+}
+
+/* 奖状: the approval card. */
+html[data-skin='party'] :is(.tool.waiting, .perm-standalone) {
+  border-width: 11px;
+  border-image: var(--pt-award) 11 fill / 11px stretch;
+  filter: drop-shadow(0 6px 14px rgba(150, 10, 30, 0.3));
+}
+html[data-skin='party'] .perm {
+  background: none;
+  border-top: 3px double #c8102e;
+  padding: 8px 4px 2px;
+}
+html[data-skin='party'] .perm .perm-q {
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 14.5px;
+  color: #a50d24;
+}
+
+/* 锦旗: the user message. */
+html[data-skin='party'] .msg-user .bubble {
+  border-width: 4px 22px 4px 14px;
+  border-image: var(--pt-banner) 4 22 4 14 fill / 4px 22px 4px 14px stretch;
+  padding: 6px 6px 6px 8px;
+  color: #fff4d6;
+  font-family: var(--font-display);
+  font-weight: 600;
+  text-shadow: 0 1px 1px rgba(80, 0, 10, 0.45);
+  filter: drop-shadow(0 4px 8px rgba(150, 10, 30, 0.3));
+}
+
+/* Code: a file with a red margin band. */
+html[data-skin='party'] .md pre {
+  border-width: 1px 1px 1px 8px;
+  border-image: var(--pt-file) 1 1 1 8 fill / 1px 1px 1px 8px stretch;
+}
+
+/* The composer: a larger 红头文件. */
+html[data-skin='party'] .composer {
+  border-width: 9px 6px 6px;
+  border-image: var(--pt-doc) 9 6 6 fill / 9px 6px 6px stretch;
+  filter: var(--pt-drop);
+}
+html[data-skin='party'] .composer:focus-within {
+  filter: drop-shadow(0 0 1px #c8102e) var(--pt-drop);
+}
+html[data-skin='party'] .suggestions .btn {
+  border-image-source: var(--pt-btn);
+}
+
+/* Tables: a thin 红头 frame with gold rules. */
+html[data-skin='party'] .md table {
+  width: fit-content;
+  border-collapse: separate;
+  border-spacing: 0;
+  border-width: 9px 6px 6px;
+  border-image: var(--pt-doc-thin) 9 6 6 fill / 9px 6px 6px stretch;
+}
+html[data-skin='party'] .md th,
+html[data-skin='party'] .md td {
+  border: none;
+  border-bottom: 1px solid rgba(224, 169, 42, 0.45);
+}
+html[data-skin='party'] .md td + td,
+html[data-skin='party'] .md th + th {
+  border-left: 1px solid rgba(224, 169, 42, 0.45);
+}
+html[data-skin='party'] .md tr:last-child td {
+  border-bottom: none;
+}
+html[data-skin='party'] .md th {
+  background: none;
+  color: #a50d24;
+  font-family: var(--font-display);
+}

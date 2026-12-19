@@ -37,22 +37,50 @@ export interface WorkspacePref {
   name: string
   trust: 'trusted' | 'untrusted'
   lastOpened: number
+  /** Pinned workspaces sort above the rest. */
+  pinned?: boolean
+  /** Overrides Prefs.approvalPreset for sessions in this workspace. */
+  approvalPreset?: ApprovalPreset
+  /** Overrides Prefs.sandbox for sessions in this workspace. */
+  sandbox?: 'default' | 'on' | 'off'
 }
 
 export type ApprovalPreset = 'ask' | 'read' | 'auto' | 'full'
 
 export type Language = 'system' | 'zh' | 'en'
 
+export type SkinId = 'none' | 'bamboo' | 'ink' | 'chinese' | 'party' | 'hacker' | 'sakura' | 'rainglass'
+
 export interface Prefs {
   cliPath: string | null
   language: Language
   theme: 'system' | 'dark' | 'light'
+  /** A complete look with its own tone; 'none' follows `theme`. */
+  skin: SkinId
+  /** Animate skin backgrounds (falling petals, rain…). */
+  skinMotion: boolean
   workspaces: WorkspacePref[]
   approvalPreset: ApprovalPreset
   sandbox: 'default' | 'on' | 'off'
   showThoughts: boolean
   fontSize: number
   sendWith: 'enter' | 'mod-enter'
+  /** Give sessions the built-in computer use MCP server (macOS). */
+  computerUse: boolean
+}
+
+export interface ComputerStatus {
+  supported: boolean
+  accessibility: boolean
+  screen: 'granted' | 'denied' | 'not-determined' | 'restricted' | 'unknown'
+}
+
+/** An ACP stdio MCP server entry, as sent in session/new. */
+export interface McpServerSpec {
+  name: string
+  command: string
+  args: string[]
+  env: { name: string; value: string }[]
 }
 
 export interface KiroFile {

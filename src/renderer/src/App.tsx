@@ -1,5 +1,10 @@
 import { AlertTriangle, CheckCircle2, ExternalLink, Info, PanelLeftOpen, XCircle } from 'lucide-react'
 import { useEffect } from 'react'
+import { SkinBackdrop } from './components/SkinBackdrop'
+import { ChromeOver } from './skins/Chrome'
+import { useClickBursts } from './skins/effects'
+import { skinArt } from './lib/skinArt'
+import { skinOf } from './lib/skins'
 import { InspectorDrawer } from './components/Inspector'
 import { Palette } from './components/Palette'
 import { Sidebar } from './components/Sidebar'
@@ -14,6 +19,7 @@ import { useLang, useT } from './lib/i18n'
 
 function useTheme() {
   const theme = useStore((s) => s.prefs?.theme || 'system')
+  const skin = skinOf(useStore((s) => s.prefs?.skin))
   const fontSize = useStore((s) => s.prefs?.fontSize || 14)
   const lang = useLang()
   useEffect(() => {
@@ -21,14 +27,24 @@ function useTheme() {
   }, [lang])
   useEffect(() => {
     const mq = window.matchMedia('(prefers-color-scheme: dark)')
+    const root = document.documentElement
     const apply = () => {
-      const dark = theme === 'dark' || (theme === 'system' && mq.matches)
-      document.documentElement.dataset.theme = dark ? 'dark' : 'light'
+      // A skin brings its own tone; the theme switch only applies without one.
+      const dark = skin.id !== 'none' ? skin.tone === 'dark' : theme === 'dark' || (theme === 'system' && mq.matches)
+      root.dataset.theme = dark ? 'dark' : 'light'
     }
+    if (skin.id === 'none') delete root.dataset.skin
+    else root.dataset.skin = skin.id
     apply()
     mq.addEventListener('change', apply)
     return () => mq.removeEventListener('change', apply)
-  }, [theme])
+  }, [theme, skin.id])
+  useEffect(() => {
+    api.window.vibrancy(!!skin.vibrancy).then((on) => {
+      if (on) document.documentElement.dataset.vibrancy = ''
+      else delete document.documentElement.dataset.vibrancy
+    })
+  }, [skin.vibrancy])
   useEffect(() => {
     document.documentElement.style.setProperty('--fs', `${fontSize}px`)
   }, [fontSize])
@@ -98,7 +114,10 @@ export function App() {
   const sidebar = useStore((s) => s.sidebar)
   const inspector = useStore((s) => s.inspector)
   const palette = useStore((s) => s.palette)
+  const skin = skinOf(useStore((s) => s.prefs?.skin))
+  const skinMotion = useStore((s) => s.prefs?.skinMotion ?? true)
   useTheme()
+  useClickBursts(skin.id, skinMotion)
 
   useEffect(() => {
     startEventLoop()
@@ -121,6 +140,9 @@ export function App() {
 
   if (!ready) return null
   return (
+    <div className="skin-root">
+    <div className="skin-window">
+    {skin.id !== 'none' && <SkinBackdrop key={skin.id} particles={skin.particles} motion={skinMotion} art={skinArt(skin.id)} />}
     <div className={`app platform-${api.platform} ${sidebar ? '' : 'sidebar-hidden'}`}>
       {sidebar && <Sidebar />}
       <main className="main">
@@ -140,6 +162,9 @@ export function App() {
       {palette && <Palette />}
       <UrlRequests />
       <Toasts />
+    </div>
+    </div>
+    {skin.id !== 'none' && <ChromeOver skin={skin.id} />}
     </div>
   )
 }

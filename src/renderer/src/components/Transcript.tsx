@@ -1,5 +1,5 @@
 import { AlertTriangle, Brain, Check, ChevronRight, Copy, GitBranch, Info, Layers, Users, XCircle } from 'lucide-react'
-import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { fmtMs } from '../lib/api'
 import { forkSession, sessionCap } from '../lib/client'
 import { describeBlock, findKey } from '../lib/session'
@@ -8,6 +8,7 @@ import type { Item, SessionState } from '../lib/types'
 import { Markdown } from './Markdown'
 import { PermissionPrompt, ToolCard } from './ToolCard'
 import { Spinner } from './ui'
+import { fadeTokens, useFirstSeen, useSmoothText } from '../lib/smooth'
 import { useT, type TFn } from '../lib/i18n'
 
 function CopyBtn({ text }: { text: string }) {
@@ -60,9 +61,10 @@ function UserMsg({ item, session }: { item: Extract<Item, { kind: 'user' }>; ses
   )
 }
 
-const Thought = memo(function Thought({ text, live }: { text: string; live: boolean }) {
+const Thought = memo(function Thought({ id, text: full, live }: { id: string; text: string; live: boolean }) {
   const t = useT()
   const show = useStore((s) => s.prefs?.showThoughts ?? true)
+  const { text, active } = useSmoothText(id, full, live)
   if (!show) return null
   return (
     <details className="thought" open={live}>
@@ -71,10 +73,38 @@ const Thought = memo(function Thought({ text, live }: { text: string; live: bool
         <span className={live ? 'shimmer' : ''}>{live ? t('Thinking') : t('Thought')}</span>
         <ChevronRight size={12} />
       </summary>
-      <div className="thought-body">{text}</div>
+      <div className="thought-body">{active ? fadeTokens(text).map((w, i) => (w.space ? w.t : <span key={i} className="fw">{w.t}</span>)) : text}</div>
     </details>
   )
 })
+
+function AgentMsg({ item, session, last }: { item: Extract<Item, { kind: 'agent' }>; session: SessionState; last: boolean }) {
+  const live = last && session.running
+  const { text, active } = useSmoothText(item.id, item.text, live)
+  return (
+    <div className="msg-agent">
+      {text && <Markdown text={text} streaming={active} />}
+      {item.extra?.map((b: any, i) =>
+        b.type === 'image' ? (
+          <img key={i} className="fade-img" src={`data:${b.mimeType};base64,${b.data}`} style={{ maxWidth: '100%', borderRadius: 8 }} />
+        ) : (
+          <div key={i} className="pill">{describeBlock(b)}</div>
+        )
+      )}
+      {!active && item.text && (
+        <div className="msg-actions">
+          <CopyBtn text={item.text} />
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** Gives items that appear for the first time an entrance animation. */
+function Enter({ id, children }: { id: string; children: ReactNode }) {
+  const fresh = useFirstSeen(id)
+  return fresh ? <div className="enter">{children}</div> : <>{children}</>
+}
 
 type TurnItem = Extract<Item, { kind: 'turn' }>
 
@@ -112,25 +142,9 @@ function ItemView({ item, session, last }: { item: Item; session: SessionState; 
     case 'user':
       return <UserMsg item={item} session={session} />
     case 'agent':
-      return (
-        <div className="msg-agent">
-          {item.text && <Markdown text={item.text} />}
-          {item.extra?.map((b: any, i) =>
-            b.type === 'image' ? (
-              <img key={i} src={`data:${b.mimeType};base64,${b.data}`} style={{ maxWidth: '100%', borderRadius: 8 }} />
-            ) : (
-              <div key={i} className="pill">{describeBlock(b)}</div>
-            )
-          )}
-          {!(last && session.running) && item.text && (
-            <div className="msg-actions">
-              <CopyBtn text={item.text} />
-            </div>
-          )}
-        </div>
-      )
+      return <AgentMsg item={item} session={session} last={last} />
     case 'thought':
-      return <Thought text={item.text} live={last && session.running} />
+      return <Thought id={item.id} text={item.text} live={last && session.running} />
     case 'tool':
       return <ToolCard tool={item.tool} cwd={session.cwd} />
     case 'permission':
@@ -243,7 +257,11 @@ function TurnView({ group, session, live }: { group: TurnGroup; session: Session
   const t = useT()
   const [open, setOpen] = useState(false)
   const body = group.body
-  const user = group.user ? <UserMsg item={group.user} session={session} /> : null
+  const user = group.user ? (
+    <Enter id={group.user.id}>
+      <UserMsg item={group.user} session={session} />
+    </Enter>
+  ) : null
 
   // While the turn runs, show every step as it happens.
   if (live) {
@@ -252,7 +270,9 @@ function TurnView({ group, session, live }: { group: TurnGroup; session: Session
         {user}
         <div className="process live">
           {body.map((it, i) => (
-            <ItemView key={it.id} item={it} session={session} last={i === body.length - 1} />
+            <Enter key={it.id} id={it.id}>
+              <ItemView item={it} session={session} last={i === body.length - 1} />
+            </Enter>
           ))}
         </div>
       </>
@@ -275,7 +295,11 @@ function TurnView({ group, session, live }: { group: TurnGroup; session: Session
         {body.map((it) => (
           <ItemView key={it.id} item={it} session={session} last={false} />
         ))}
-        {group.end && <TurnFooter item={group.end} />}
+        {group.end && (
+          <Enter id={group.end.id}>
+            <TurnFooter item={group.end} />
+          </Enter>
+        )}
       </>
     )
   }
@@ -297,7 +321,7 @@ function TurnView({ group, session, live }: { group: TurnGroup; session: Session
         <span>{label}</span>
       </button>
       {expanded && (
-        <div className="process">
+        <div className="process enter-soft">
           {steps.map((it) => (
             <ItemView key={it.id} item={it} session={session} last={false} />
           ))}
@@ -319,6 +343,19 @@ export function Transcript({ session }: { session: SessionState }) {
     const el = ref.current
     if (el && stick.current) el.scrollTop = el.scrollHeight
   })
+
+  // Text reveals inside each message without re-rendering the transcript,
+  // so follow the content's size instead of renders.
+  useEffect(() => {
+    const el = ref.current
+    const col = el?.firstElementChild
+    if (!el || !col) return
+    const ro = new ResizeObserver(() => {
+      if (stick.current) el.scrollTop = el.scrollHeight
+    })
+    ro.observe(col)
+    return () => ro.disconnect()
+  }, [])
 
   useEffect(() => {
     stick.current = true

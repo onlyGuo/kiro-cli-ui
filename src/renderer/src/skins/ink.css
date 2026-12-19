@@ -1,0 +1,549 @@
+/* ======================================================================
+   水墨 Ink wash
+   A sheet of rice paper with torn deckle edges. Buttons sit on a brush
+   stroke that spreads on hover, the send button is a vermilion seal that
+   stamps, switches are an ink dot on a dry-brush line.
+   ====================================================================== */
+
+html[data-skin='ink'] {
+  --skin-bg: #f3efe5;
+  --bg: #f8f5ee;
+  --bg-main: rgba(246, 242, 233, 0.5);
+  --bg-side: rgba(236, 231, 219, 0.82);
+  --bg-elev: rgba(250, 248, 242, 0.95);
+  --bg-sunk: rgba(229, 223, 209, 0.6);
+  --bg-hover: rgba(30, 28, 24, 0.06);
+  --bg-active: rgba(30, 28, 24, 0.11);
+  --fg: #1c1b19;
+  --fg-2: #4a4842;
+  --fg-3: #8a867b;
+  --border: rgba(30, 28, 24, 0.14);
+  --border-strong: rgba(30, 28, 24, 0.26);
+  --shadow: 0 10px 34px rgba(40, 34, 24, 0.16), 0 1px 3px rgba(40, 34, 24, 0.1);
+  --code-bg: rgba(240, 236, 226, 0.9);
+  --accent: #b0302a;
+  --accent-strong: #8f231e;
+  --accent-soft: rgba(176, 48, 42, 0.13);
+  --font-display: 'Kaiti SC', 'STKaiti', 'KaiTi', serif;
+  --logo-bg: transparent;
+  --enter-anim: ink-in;
+  --enter-dur: 0.6s;
+  --word-anim: ink-word;
+  --word-dur: 0.8s;
+  --torn: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 60'%3E%3Cpath d='M0.0 4.0 L3.0 2.1 L6.0 1.4 L9.0 3.1 L12.0 1.7 L15.0 1.2 L18.0 3.1 L21.0 6.0 L24.0 5.4 L27.0 5.2 L30.0 2.1 L33.0 3.9 L36.0 2.4 L39.0 1.8 L42.0 1.4 L45.0 2.0 L48.0 6.1 L51.0 5.5 L54.0 5.4 L57.0 5.4 L60.0 4.0 L56.0 0.0 L58.1 3.0 L57.4 6.0 L55.6 9.0 L55.0 12.0 L54.3 15.0 L54.2 18.0 L58.7 21.0 L55.7 24.0 L55.4 27.0 L56.3 30.0 L58.2 33.0 L56.5 36.0 L58.7 39.0 L53.9 42.0 L54.3 45.0 L56.1 48.0 L57.5 51.0 L54.0 54.0 L55.9 57.0 L56.0 60.0 L60.0 56.0 L57.0 54.2 L54.0 54.4 L51.0 56.3 L48.0 56.8 L45.0 55.8 L42.0 56.7 L39.0 58.3 L36.0 57.5 L33.0 54.6 L30.0 59.0 L27.0 58.9 L24.0 55.6 L21.0 57.6 L18.0 56.2 L15.0 56.5 L12.0 57.2 L9.0 53.5 L6.0 58.1 L3.0 56.8 L0.0 56.0 L4.0 60.0 L2.0 57.0 L4.4 54.0 L2.4 51.0 L2.8 48.0 L5.1 45.0 L2.6 42.0 L4.0 39.0 L6.0 36.0 L1.4 33.0 L1.2 30.0 L2.1 27.0 L5.2 24.0 L4.3 21.0 L2.2 18.0 L2.7 15.0 L1.8 12.0 L3.4 9.0 L1.0 6.0 L4.8 3.0 L4.0 0.0Z' fill='black'/%3E%3C/svg%3E");
+  --torn-s: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 30 30'%3E%3Cpath d='M0.0 1.2 L2.0 1.3 L4.0 1.1 L6.0 0.5 L8.0 2.3 L10.0 0.2 L12.0 1.4 L14.0 2.4 L16.0 0.4 L18.0 1.5 L20.0 1.7 L22.0 0.3 L24.0 1.1 L26.0 1.9 L28.0 1.3 L30.0 1.2 L28.8 0.0 L28.1 2.0 L29.4 4.0 L29.2 6.0 L29.5 8.0 L28.6 10.0 L27.6 12.0 L28.4 14.0 L27.9 16.0 L28.9 18.0 L28.0 20.0 L29.6 22.0 L29.1 24.0 L28.2 26.0 L28.1 28.0 L28.8 30.0 L30.0 28.8 L28.0 28.8 L26.0 29.6 L24.0 29.2 L22.0 29.3 L20.0 29.1 L18.0 27.9 L16.0 29.3 L14.0 27.7 L12.0 27.7 L10.0 29.7 L8.0 28.9 L6.0 28.6 L4.0 29.7 L2.0 28.8 L0.0 28.8 L1.2 30.0 L2.4 28.0 L0.5 26.0 L1.6 24.0 L0.5 22.0 L1.6 20.0 L2.3 18.0 L0.7 16.0 L0.2 14.0 L0.4 12.0 L1.5 10.0 L0.2 8.0 L0.4 6.0 L1.4 4.0 L2.4 2.0 L1.2 0.0Z' fill='black'/%3E%3C/svg%3E");
+  --torn-mask: linear-gradient(#000, #000) center / calc(100% - 16px) calc(100% - 16px) no-repeat, url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 9' preserveAspectRatio='none'%3E%3Cpath d='M0 4.0 L4.3 2.2 L8.6 1.2 L12.9 3.3 L17.1 1.6 L21.4 1.0 L25.7 3.3 L30.0 6.9 L34.3 6.1 L38.6 5.9 L42.9 2.1 L47.1 4.3 L51.4 2.4 L55.7 1.7 L60.0 4.0 L60 9 L0 9Z'/%3E%3C/svg%3E") top left / 60px 9px repeat-x, url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 9' preserveAspectRatio='none'%3E%3Cpath d='M0 4.0 L4.3 2.2 L8.6 1.2 L12.9 3.3 L17.1 1.6 L21.4 1.0 L25.7 3.3 L30.0 6.9 L34.3 6.1 L38.6 5.9 L42.9 2.1 L47.1 4.3 L51.4 2.4 L55.7 1.7 L60.0 4.0 L60 9 L0 9Z' transform='translate%280 9%29 scale%281 -1%29'/%3E%3C/svg%3E") bottom left / 60px 9px repeat-x, url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 9 60' preserveAspectRatio='none'%3E%3Cpath d='M0 4.0 L4.3 2.2 L8.6 1.2 L12.9 3.3 L17.1 1.6 L21.4 1.0 L25.7 3.3 L30.0 6.9 L34.3 6.1 L38.6 5.9 L42.9 2.1 L47.1 4.3 L51.4 2.4 L55.7 1.7 L60.0 4.0 L60 9 L0 9Z' transform='translate%280 60%29 rotate%28-90%29'/%3E%3C/svg%3E") top left / 9px 60px repeat-y, url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 9 60' preserveAspectRatio='none'%3E%3Cpath d='M0 4.0 L4.3 2.2 L8.6 1.2 L12.9 3.3 L17.1 1.6 L21.4 1.0 L25.7 3.3 L30.0 6.9 L34.3 6.1 L38.6 5.9 L42.9 2.1 L47.1 4.3 L51.4 2.4 L55.7 1.7 L60.0 4.0 L60 9 L0 9Z' transform='translate%289 0%29 rotate%2890%29'/%3E%3C/svg%3E") top right / 9px 60px repeat-y;
+  --torn-mask-s: linear-gradient(#000, #000) center / calc(100% - 6px) calc(100% - 6px) no-repeat, url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 4' preserveAspectRatio='none'%3E%3Cpath d='M0 1.8 L2.4 1.0 L4.8 3.3 L7.2 0.7 L9.6 2.5 L12.0 0.6 L14.4 1.1 L16.8 3.4 L19.2 0.9 L21.6 2.3 L24.0 1.8 L24 4 L0 4Z'/%3E%3C/svg%3E") top left / 24px 4px repeat-x, url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 4' preserveAspectRatio='none'%3E%3Cpath d='M0 1.8 L2.4 1.0 L4.8 3.3 L7.2 0.7 L9.6 2.5 L12.0 0.6 L14.4 1.1 L16.8 3.4 L19.2 0.9 L21.6 2.3 L24.0 1.8 L24 4 L0 4Z' transform='translate%280 4%29 scale%281 -1%29'/%3E%3C/svg%3E") bottom left / 24px 4px repeat-x, url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 4 24' preserveAspectRatio='none'%3E%3Cpath d='M0 1.8 L2.4 1.0 L4.8 3.3 L7.2 0.7 L9.6 2.5 L12.0 0.6 L14.4 1.1 L16.8 3.4 L19.2 0.9 L21.6 2.3 L24.0 1.8 L24 4 L0 4Z' transform='translate%280 24%29 rotate%28-90%29'/%3E%3C/svg%3E") top left / 4px 24px repeat-y, url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 4 24' preserveAspectRatio='none'%3E%3Cpath d='M0 1.8 L2.4 1.0 L4.8 3.3 L7.2 0.7 L9.6 2.5 L12.0 0.6 L14.4 1.1 L16.8 3.4 L19.2 0.9 L21.6 2.3 L24.0 1.8 L24 4 L0 4Z' transform='translate%284 0%29 rotate%2890%29'/%3E%3C/svg%3E") top right / 4px 24px repeat-y;
+  --brush: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 40' preserveAspectRatio='none'%3E%3Cpath d='M4.0 10.1 L8.8 11.9 L13.6 7.0 L18.4 7.5 L23.2 7.7 L28.0 7.8 L32.8 8.3 L37.6 7.4 L42.4 6.6 L47.2 8.3 L52.0 9.7 L56.8 8.2 L61.6 8.5 L66.4 8.0 L71.2 9.0 L76.0 8.7 L80.8 8.1 L85.6 7.5 L90.4 6.8 L95.2 7.3 L100.0 7.2 L104.8 8.6 L109.6 6.5 L114.4 7.2 L119.2 8.2 L124.0 8.1 L128.8 8.1 L133.6 8.6 L138.4 6.8 L143.2 7.9 L148.0 7.3 L152.8 9.2 L157.6 8.1 L162.4 8.1 L167.2 9.0 L172.0 9.9 L176.8 12.1 L181.6 12.9 L186.4 14.7 L191.2 15.7 L196.0 16.9 L196.0 22.7 L191.2 24.5 L186.4 24.7 L181.6 26.9 L176.8 27.6 L172.0 30.0 L167.2 30.0 L162.4 30.7 L157.6 30.5 L152.8 29.9 L148.0 32.0 L143.2 32.5 L138.4 32.5 L133.6 31.7 L128.8 32.1 L124.0 32.3 L119.2 31.3 L114.4 32.7 L109.6 31.9 L104.8 31.9 L100.0 32.9 L95.2 33.1 L90.4 33.3 L85.6 31.1 L80.8 32.5 L76.0 29.9 L71.2 29.4 L66.4 31.5 L61.6 31.8 L56.8 30.8 L52.0 28.8 L47.2 30.6 L42.4 32.9 L37.6 33.3 L32.8 30.8 L28.0 30.7 L23.2 31.9 L18.4 31.4 L13.6 33.0 L8.8 27.0 L4.0 30.3Z' fill='%231c1b19'/%3E%3Cpath d='M158 11.0 L181 14.6' stroke='%231c1b19' stroke-width='1.3' opacity='.5'/%3E%3Cpath d='M152 15.0 L181 17.0' stroke='%231c1b19' stroke-width='0.6' opacity='.5'/%3E%3Cpath d='M157 19.0 L191 19.4' stroke='%231c1b19' stroke-width='0.8' opacity='.5'/%3E%3Cpath d='M159 23.0 L194 21.8' stroke='%231c1b19' stroke-width='1.0' opacity='.5'/%3E%3Cpath d='M159 27.0 L191 24.2' stroke='%231c1b19' stroke-width='0.8' opacity='.5'/%3E%3Cpath d='M159 30.0 L188 26.0' stroke='%231c1b19' stroke-width='1.2' opacity='.5'/%3E%3C/svg%3E");
+  --brush-red: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 40' preserveAspectRatio='none'%3E%3Cpath d='M4.0 10.1 L8.8 11.9 L13.6 7.0 L18.4 7.5 L23.2 7.7 L28.0 7.8 L32.8 8.3 L37.6 7.4 L42.4 6.6 L47.2 8.3 L52.0 9.7 L56.8 8.2 L61.6 8.5 L66.4 8.0 L71.2 9.0 L76.0 8.7 L80.8 8.1 L85.6 7.5 L90.4 6.8 L95.2 7.3 L100.0 7.2 L104.8 8.6 L109.6 6.5 L114.4 7.2 L119.2 8.2 L124.0 8.1 L128.8 8.1 L133.6 8.6 L138.4 6.8 L143.2 7.9 L148.0 7.3 L152.8 9.2 L157.6 8.1 L162.4 8.1 L167.2 9.0 L172.0 9.9 L176.8 12.1 L181.6 12.9 L186.4 14.7 L191.2 15.7 L196.0 16.9 L196.0 22.7 L191.2 24.5 L186.4 24.7 L181.6 26.9 L176.8 27.6 L172.0 30.0 L167.2 30.0 L162.4 30.7 L157.6 30.5 L152.8 29.9 L148.0 32.0 L143.2 32.5 L138.4 32.5 L133.6 31.7 L128.8 32.1 L124.0 32.3 L119.2 31.3 L114.4 32.7 L109.6 31.9 L104.8 31.9 L100.0 32.9 L95.2 33.1 L90.4 33.3 L85.6 31.1 L80.8 32.5 L76.0 29.9 L71.2 29.4 L66.4 31.5 L61.6 31.8 L56.8 30.8 L52.0 28.8 L47.2 30.6 L42.4 32.9 L37.6 33.3 L32.8 30.8 L28.0 30.7 L23.2 31.9 L18.4 31.4 L13.6 33.0 L8.8 27.0 L4.0 30.3Z' fill='%23b0302a'/%3E%3Cpath d='M158 11.0 L181 14.6' stroke='%23b0302a' stroke-width='1.3' opacity='.5'/%3E%3Cpath d='M152 15.0 L181 17.0' stroke='%23b0302a' stroke-width='0.6' opacity='.5'/%3E%3Cpath d='M157 19.0 L191 19.4' stroke='%23b0302a' stroke-width='0.8' opacity='.5'/%3E%3Cpath d='M159 23.0 L194 21.8' stroke='%23b0302a' stroke-width='1.0' opacity='.5'/%3E%3Cpath d='M159 27.0 L191 24.2' stroke='%23b0302a' stroke-width='0.8' opacity='.5'/%3E%3Cpath d='M159 30.0 L188 26.0' stroke='%23b0302a' stroke-width='1.2' opacity='.5'/%3E%3C/svg%3E");
+  --dry-line: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 300 10' preserveAspectRatio='none'%3E%3Cpath d='M0.0 4.7 L5.0 4.6 L10.0 4.5 L15.0 4.3 L20.0 4.3 L25.0 4.2 L30.0 4.6 L35.0 4.2 L40.0 3.9 L45.0 4.0 L50.0 3.7 L55.0 4.3 L60.0 3.9 L65.0 4.0 L70.0 3.7 L75.0 3.6 L80.0 4.1 L85.0 3.9 L90.0 3.7 L95.0 2.8 L100.0 2.9 L105.0 3.7 L110.0 2.7 L115.0 3.6 L120.0 2.8 L125.0 3.6 L130.0 3.7 L135.0 2.2 L140.0 3.3 L145.0 3.2 L150.0 1.7 L155.0 2.0 L160.0 3.1 L165.0 2.0 L170.0 2.8 L175.0 2.7 L180.0 3.5 L185.0 2.4 L190.0 2.9 L195.0 2.6 L200.0 2.8 L205.0 3.6 L210.0 3.6 L215.0 3.9 L220.0 4.0 L225.0 4.1 L230.0 3.9 L235.0 3.7 L240.0 4.3 L245.0 3.8 L250.0 4.1 L255.0 4.2 L260.0 3.9 L265.0 4.2 L270.0 4.4 L275.0 4.4 L280.0 4.3 L285.0 4.7 L290.0 4.4 L295.0 4.8 L300.0 4.7 L300.0 5.3 L295.0 5.2 L290.0 5.6 L285.0 5.3 L280.0 5.7 L275.0 5.6 L270.0 5.6 L265.0 5.8 L260.0 6.1 L255.0 5.8 L250.0 5.9 L245.0 6.2 L240.0 5.7 L235.0 6.3 L230.0 6.1 L225.0 5.9 L220.0 6.0 L215.0 6.1 L210.0 6.4 L205.0 6.4 L200.0 7.2 L195.0 7.4 L190.0 7.1 L185.0 7.6 L180.0 6.5 L175.0 7.3 L170.0 7.2 L165.0 8.0 L160.0 6.9 L155.0 8.0 L150.0 8.3 L145.0 6.8 L140.0 6.7 L135.0 7.8 L130.0 6.3 L125.0 6.4 L120.0 7.2 L115.0 6.4 L110.0 7.3 L105.0 6.3 L100.0 7.1 L95.0 7.2 L90.0 6.3 L85.0 6.1 L80.0 5.9 L75.0 6.4 L70.0 6.3 L65.0 6.0 L60.0 6.1 L55.0 5.7 L50.0 6.3 L45.0 6.0 L40.0 6.1 L35.0 5.8 L30.0 5.4 L25.0 5.8 L20.0 5.7 L15.0 5.7 L10.0 5.5 L5.0 5.4 L0.0 5.3Z' fill='%231c1b19'/%3E%3C/svg%3E");
+  --dot: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M17.5 10.0 L16.8 11.8 L17.2 14.1 L14.9 14.9 L14.0 16.9 L12.0 17.3 L10.0 16.8 L8.0 17.6 L6.6 15.9 L4.5 15.5 L4.1 13.4 L3.3 11.8 L2.3 10.0 L1.6 7.8 L3.9 6.5 L4.9 4.9 L5.9 2.9 L7.7 1.3 L10.0 1.9 L12.0 2.6 L14.5 2.2 L14.8 5.2 L17.6 5.6 L17.1 8.1Z' fill='%231c1b19'/%3E%3C/svg%3E");
+  --dot-red: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M17.5 10.0 L16.8 11.8 L17.2 14.1 L14.9 14.9 L14.0 16.9 L12.0 17.3 L10.0 16.8 L8.0 17.6 L6.6 15.9 L4.5 15.5 L4.1 13.4 L3.3 11.8 L2.3 10.0 L1.6 7.8 L3.9 6.5 L4.9 4.9 L5.9 2.9 L7.7 1.3 L10.0 1.9 L12.0 2.6 L14.5 2.2 L14.8 5.2 L17.6 5.6 L17.1 8.1Z' fill='%23b0302a'/%3E%3C/svg%3E");
+  --enso: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cpath d='M62 12C30 6 8 30 12 56c4 26 30 40 54 32 22-8 30-30 24-50-4-12-12-20-20-24' fill='none' stroke='%231c1b19' stroke-width='9' stroke-linecap='round'/%3E%3Cpath d='M70 14c8 4 14 10 18 18' fill='none' stroke='%231c1b19' stroke-width='3' opacity='.5'/%3E%3C/svg%3E");
+  --brush-frame: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 60' width='60' height='60'%3E%3Cg fill='none' stroke='%231c1b19' stroke-linecap='round'%3E%3Cpath d='M6.0 6.0 L10.0 5.8 L14.0 6.2 L18.0 7.4 L22.0 5.9 L26.0 6.0 L30.0 6.3 L34.0 5.0 L38.0 6.0 L42.0 6.4 L46.0 6.9 L50.0 4.7 L54.0 6.0' stroke-width='2.2'/%3E%3Cpath d='M54.0 6.0 L53.4 10.0 L52.7 14.0 L55.0 18.0 L54.6 22.0 L52.5 26.0 L55.5 30.0 L55.5 34.0 L54.5 38.0 L54.4 42.0 L52.9 46.0 L52.4 50.0 L54.0 54.0' stroke-width='1.6'/%3E%3Cpath d='M54.0 54.0 L50.0 54.1 L46.0 52.6 L42.0 53.0 L38.0 53.2 L34.0 52.5 L30.0 53.9 L26.0 53.8 L22.0 55.1 L18.0 54.1 L14.0 54.4 L10.0 54.0 L6.0 54.0' stroke-width='2.4'/%3E%3Cpath d='M6.0 54.0 L6.5 50.0 L5.9 46.0 L5.3 42.0 L7.6 38.0 L7.6 34.0 L7.1 30.0 L6.7 26.0 L5.4 22.0 L5.1 18.0 L5.3 14.0 L4.6 10.0 L6.0 6.0' stroke-width='1.4'/%3E%3C/g%3E%3C/svg%3E");
+}
+
+html[data-skin='ink'] .skin-veil {
+  /* Rice paper grain and an aged edge. */
+  background:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .35 0 0 0 0 .3 0 0 0 0 .22 0 0 0 .55 0'/%3E%3C/filter%3E%3Crect width='240' height='240' filter='url(%23n)'/%3E%3C/svg%3E"),
+    radial-gradient(ellipse at center, transparent 60%, rgba(120, 95, 55, 0.2) 100%);
+  opacity: 0.6;
+  mix-blend-mode: multiply;
+}
+html[data-skin='ink'] .art-seal {
+  position: absolute;
+  right: 34px;
+  bottom: 30px;
+  width: 46px;
+  padding: 6px 0;
+  writing-mode: vertical-rl;
+  text-align: center;
+  font: 600 17px/1.25 'Kaiti SC', 'STKaiti', serif;
+  letter-spacing: 2px;
+  color: #fbe9e4;
+  background: #b0302a;
+  -webkit-mask: var(--torn-mask-s);
+  transform: rotate(-4deg);
+  opacity: 0.8;
+}
+/* A calligraphy bookmark hanging from the top edge. */
+html[data-skin='ink'] .ink-ribbon {
+  position: absolute;
+  top: -2px;
+  left: 150px;
+  width: 30px;
+  padding: 10px 0 18px;
+  text-align: center;
+  font: 700 18px/1 var(--font-display);
+  color: #f3efe5;
+  background: linear-gradient(180deg, #2a2926, #1c1b19);
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 84%, 0 100%);
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.3);
+}
+
+/* ---------- panels ---------- */
+
+html[data-skin='ink'] .sidebar {
+  border-right: none;
+  background:
+    var(--dry-line) right center / 3px 100% no-repeat,
+    var(--bg-side);
+}
+html[data-skin='ink'] .sidebar .menu-group {
+  font-family: var(--font-display);
+  font-size: 14px;
+  letter-spacing: 0.4em;
+  text-transform: none;
+}
+html[data-skin='ink'] .header {
+  border-bottom: none;
+  background: var(--dry-line) left bottom / 100% 4px no-repeat;
+}
+html[data-skin='ink'] .header-title {
+  font-size: 17px;
+  letter-spacing: 0.06em;
+}
+/* Active rows: an ink wash swatch behind the text. */
+html[data-skin='ink'] .sess.active,
+html[data-skin='ink'] .nav-item.active {
+  background: var(--brush) left center / 100% 92% no-repeat;
+  color: #f3efe5;
+  --fg-3: #cfc9bb;
+}
+/* Keep the timestamp inside the solid part of the brush, away from its dry tail. */
+html[data-skin='ink'] .sess.active .time {
+  color: #e9e4d8;
+  margin-right: 14px;
+}
+html[data-skin='ink'] .sess:hover:not(.active),
+html[data-skin='ink'] .nav-item:hover:not(.active),
+html[data-skin='ink'] .ws-head:hover {
+  background: radial-gradient(ellipse at 30% 50%, rgba(28, 27, 25, 0.1), transparent 70%);
+}
+
+/* ---------- controls ---------- */
+
+html[data-skin='ink'] .btn {
+  border: none;
+  border-radius: 0;
+  background: none;
+  font-family: var(--font-display);
+  font-size: 15px;
+  letter-spacing: 0.08em;
+  position: relative;
+  isolation: isolate;
+}
+html[data-skin='ink'] .btn::before {
+  content: '';
+  position: absolute;
+  inset: -2px -8px;
+  z-index: -1;
+  background: var(--brush) center / 100% 100% no-repeat;
+  opacity: 0.13;
+  transform: scaleX(0.92);
+  transition:
+    opacity 0.3s ease,
+    transform 0.45s var(--ease-out),
+    filter 0.4s ease;
+}
+html[data-skin='ink'] .btn:hover::before {
+  opacity: 0.22;
+  transform: scaleX(1.06) scaleY(1.1);
+  filter: blur(0.6px);
+}
+html[data-skin='ink'] .btn.accent,
+html[data-skin='ink'] .btn.primary {
+  color: #fbf6ec;
+  background: none;
+}
+html[data-skin='ink'] .btn.accent::before,
+html[data-skin='ink'] .btn.primary::before {
+  opacity: 0.92;
+}
+html[data-skin='ink'] .btn.accent:hover::before,
+html[data-skin='ink'] .btn.primary:hover::before {
+  opacity: 1;
+}
+html[data-skin='ink'] .btn.primary .kbd {
+  color: #fbf6ec;
+  border-color: rgba(251, 246, 236, 0.5);
+  background: none;
+}
+html[data-skin='ink'] .icon-btn:hover,
+html[data-skin='ink'] .chip:hover {
+  background: radial-gradient(circle, rgba(28, 27, 25, 0.13), transparent 70%);
+}
+/* The vermilion seal, stamped on send. */
+html[data-skin='ink'] .send {
+  width: 36px;
+  height: 36px;
+  border-radius: 0;
+  background: #b0302a;
+  -webkit-mask: var(--torn-mask-s);
+  color: #fbe9e4;
+  transform: rotate(-4deg);
+}
+html[data-skin='ink'] .send svg {
+  display: none;
+}
+html[data-skin='ink'] .send::after {
+  content: '发';
+  font: 700 19px/1 var(--font-display);
+}
+html[data-skin='ink'] .send.stop::after {
+  content: '止';
+}
+html[data-skin='ink'] .send:not(:disabled):active {
+  animation: stamp 0.35s var(--ease-out);
+}
+@keyframes stamp {
+  0% {
+    transform: rotate(-4deg) scale(1.25) translateY(-4px);
+  }
+  55% {
+    transform: rotate(-4deg) scale(0.92);
+  }
+  100% {
+    transform: rotate(-4deg) scale(1);
+  }
+}
+/* Switch: an ink dot on a dry-brush line; it turns vermilion when on. */
+html[data-skin='ink'] .switch {
+  width: 42px;
+  height: 22px;
+  background: var(--dry-line) center / 100% 6px no-repeat;
+  opacity: 0.85;
+}
+html[data-skin='ink'] .switch::after {
+  width: 18px;
+  height: 18px;
+  top: 2px;
+  background: var(--dot) center / contain no-repeat;
+  box-shadow: none;
+  border-radius: 0;
+}
+html[data-skin='ink'] .switch.on {
+  background: var(--dry-line) center / 100% 6px no-repeat;
+  opacity: 1;
+}
+html[data-skin='ink'] .switch.on::after {
+  left: 22px;
+  background-image: var(--dot-red);
+}
+html[data-skin='ink'] .seg {
+  background: none;
+  border: none;
+  gap: 4px;
+}
+html[data-skin='ink'] .seg button {
+  font-family: var(--font-display);
+  font-size: 14px;
+  border-radius: 0;
+}
+html[data-skin='ink'] .seg button.on {
+  background: var(--brush) center bottom / 100% 9px no-repeat;
+  box-shadow: none;
+  color: var(--fg);
+}
+html[data-skin='ink'] .input,
+html[data-skin='ink'] .select,
+html[data-skin='ink'] .textarea {
+  border: none;
+  border-radius: 0;
+  background:
+    var(--dry-line) left bottom / 100% 3px no-repeat,
+    rgba(255, 253, 248, 0.6);
+}
+html[data-skin='ink'] .input:focus,
+html[data-skin='ink'] .select:focus {
+  box-shadow: none;
+  background:
+    var(--brush-red) left bottom / 100% 4px no-repeat,
+    rgba(255, 253, 248, 0.8);
+}
+
+/* ---------- conversation ---------- */
+
+/* The composer: paper inside a hand-drawn frame. */
+html[data-skin='ink'] .composer {
+  border: 12px solid transparent;
+  border-image: var(--brush-frame) 14 round;
+  border-radius: 0;
+  background: rgba(252, 250, 244, 0.9) padding-box;
+  box-shadow: none;
+  margin: -6px auto 0;
+}
+html[data-skin='ink'] .composer:focus-within {
+  box-shadow: none;
+  border-image-source: var(--brush-frame);
+}
+/* User messages: a letter on ruled paper. */
+html[data-skin='ink'] .msg-user .bubble {
+  border-radius: 0;
+  border: none;
+  background:
+    repeating-linear-gradient(180deg, transparent 0 calc(1.55em - 1px), rgba(176, 48, 42, 0.18) calc(1.55em - 1px) 1.55em) 0 9px / 100% calc(100% - 9px) no-repeat,
+    #fbf8f1;
+  -webkit-mask: var(--torn-mask-s);
+  font-family: var(--font-display);
+  font-size: 1.07em;
+  transform: rotate(-0.4deg);
+}
+html[data-skin='ink'] .md h1,
+html[data-skin='ink'] .md h2,
+html[data-skin='ink'] .md h3 {
+  letter-spacing: 0.04em;
+}
+html[data-skin='ink'] .md h2::after,
+html[data-skin='ink'] .md hr {
+  content: '';
+  display: block;
+  height: 5px;
+  margin: 4px 0 0;
+  border: none;
+  background: var(--dry-line) left center / 60% 100% no-repeat;
+  opacity: 0.7;
+}
+html[data-skin='ink'] .md hr {
+  margin: 18px 0;
+  background-size: 100% 100%;
+}
+html[data-skin='ink'] .md pre {
+  border: 10px solid transparent;
+  border-image: var(--brush-frame) 14 round;
+  border-radius: 0;
+  background: rgba(240, 236, 226, 0.85) padding-box;
+}
+html[data-skin='ink'] .md code {
+  border-radius: 0;
+}
+html[data-skin='ink'] .md blockquote {
+  border-left: none;
+  background: var(--dry-line) left top / 4px 100% no-repeat;
+  font-family: var(--font-display);
+}
+
+/* ---------- welcome ---------- */
+
+/* The logo is an ensō circle drawn with one stroke. */
+html[data-skin='ink'] .logo {
+  width: 64px;
+  height: 64px;
+  border-radius: 0;
+  background: var(--enso) center / contain no-repeat;
+  box-shadow: none;
+  color: #b0302a;
+}
+html[data-skin='ink'] .empty h1 {
+  font-size: 30px;
+  letter-spacing: 0.1em;
+}
+html[data-skin='ink'] .starter {
+  border: none;
+  border-radius: 0;
+  background: rgba(252, 250, 244, 0.7);
+  -webkit-mask: var(--torn-mask-s);
+}
+html[data-skin='ink'] .starter:hover {
+  background: rgba(252, 250, 244, 0.95);
+}
+
+/* ---------- popovers, dialogs, toasts ---------- */
+
+html[data-skin='ink'] .popover,
+html[data-skin='ink'] .modal,
+html[data-skin='ink'] .toast,
+html[data-skin='ink'] .panel {
+  border: 10px solid transparent;
+  border-image: var(--brush-frame) 14 round;
+  border-radius: 0;
+  background: #fbf8f1 padding-box;
+}
+html[data-skin='ink'] .panel {
+  background: rgba(252, 250, 244, 0.75) padding-box;
+  box-shadow: none;
+}
+html[data-skin='ink'] .popover,
+html[data-skin='ink'] .modal,
+html[data-skin='ink'] .toast {
+  box-shadow: 0 12px 28px rgba(60, 45, 20, 0.2);
+}
+html[data-skin='ink'] .menu-item:hover,
+html[data-skin='ink'] .menu-item.sel {
+  background: var(--brush) left center / 100% 100% no-repeat;
+  color: #f3efe5;
+  --fg-3: #d6d0c2;
+}
+html[data-skin='ink'] .modal > div:first-child {
+  font-family: var(--font-display);
+  font-size: 17px;
+  letter-spacing: 0.08em;
+  border-bottom: none !important;
+  background: var(--dry-line) left bottom / 100% 4px no-repeat;
+}
+
+html[data-skin='ink'] ::-webkit-scrollbar-thumb {
+  background: var(--dry-line) center / 100% 100% no-repeat;
+  border: 3px solid transparent;
+  opacity: 0.5;
+}
+
+@keyframes ink-in {
+  from {
+    opacity: 0;
+    filter: blur(7px);
+    transform: scale(0.995);
+  }
+  60% {
+    opacity: 0.85;
+  }
+  to {
+    opacity: 1;
+    filter: none;
+    transform: none;
+  }
+}
+@keyframes ink-word {
+  from {
+    opacity: 0;
+    filter: blur(5px);
+    color: #000;
+  }
+  to {
+    opacity: 1;
+    filter: none;
+  }
+}
+
+/* ======================================================================
+   Block outlines. 9-slice SVG border-images; torn edges tile with `round`
+   so the tears repeat instead of stretching.
+     user message   a strip of 宣纸 with torn edges and a small seal
+     approval card  a mounted scroll: dark rods, a silk mount, a seal
+     cards, menus   torn rice paper
+     code, composer dry-brush frames (above)
+     sidebar        a hanging scroll with rods at both ends
+   ====================================================================== */
+
+html[data-skin='ink'] {
+  /* assets:begin */
+  --ink-torn: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 120' width='120' height='120'%3E%3Cpath d='M4.0 4.0L7.0 3.2L10.0 2.3L13.0 4.7L16.0 4.0L19.0 1.9L22.0 4.2L25.0 3.4L28.0 1.9L31.0 4.0L34.0 1.8L37.0 3.7L40.0 1.9L43.0 2.0L46.0 3.6L49.0 5.6L52.0 2.2L55.0 2.7L58.0 4.6L61.0 6.1L64.0 4.4L67.0 3.5L70.0 6.3L73.0 1.8L76.0 5.7L79.0 3.0L82.0 2.3L85.0 2.2L88.0 3.1L91.0 5.5L94.0 2.5L97.0 4.4L100.0 4.7L104.0 4.0L106.0 3.4L109.0 4.2L112.0 1.9L116.0 4.0L116.0 4.0L118.1 7.0L117.4 10.0L115.1 13.0L116.0 16.0L116.3 19.0L116.9 22.0L115.6 25.0L116.2 28.0L117.0 31.0L114.6 34.0L115.0 37.0L117.2 40.0L115.6 43.0L115.9 46.0L114.2 49.0L114.9 52.0L117.0 55.0L113.7 58.0L117.8 61.0L116.4 64.0L114.8 67.0L117.7 70.0L116.1 73.0L118.2 76.0L115.2 79.0L114.7 82.0L115.6 85.0L114.2 88.0L116.9 91.0L115.1 94.0L115.5 97.0L115.6 100.0L116.0 104.0L116.2 106.0L114.4 109.0L113.9 112.0L116.0 116.0L116.0 116.0L112.0 117.3L109.0 117.6L106.0 117.7L104.0 116.0L100.0 113.8L97.0 114.2L94.0 116.7L91.0 116.4L88.0 117.1L85.0 114.3L82.0 114.5L79.0 114.2L76.0 115.8L73.0 116.2L70.0 118.0L67.0 114.2L64.0 116.5L61.0 117.2L58.0 117.8L55.0 114.7L52.0 118.1L49.0 117.8L46.0 117.6L43.0 116.2L40.0 118.3L37.0 115.2L34.0 116.5L31.0 117.0L28.0 114.5L25.0 113.6L22.0 115.3L19.0 115.0L16.0 116.0L13.0 118.1L10.0 115.2L7.0 116.1L4.0 116.0L4.0 116.0L5.8 112.0L1.7 109.0L3.3 106.0L4.0 104.0L2.1 100.0L2.3 97.0L1.6 94.0L1.9 91.0L3.2 88.0L2.4 85.0L2.6 82.0L1.9 79.0L1.9 76.0L4.6 73.0L2.1 70.0L3.5 67.0L3.5 64.0L5.4 61.0L5.8 58.0L5.3 55.0L5.9 52.0L1.9 49.0L4.8 46.0L4.6 43.0L4.1 40.0L4.9 37.0L6.2 34.0L4.3 31.0L3.4 28.0L3.6 25.0L1.6 22.0L2.9 19.0L4.0 16.0L4.4 13.0L3.9 10.0L2.7 7.0L4.0 4.0Z' fill='%23fbf8f1' stroke='%236f6a60' stroke-opacity='.35' stroke-width='.7'/%3E%3Cpath d='M4.0 4.0L7.0 3.2L10.0 2.3L13.0 4.7L16.0 4.0L19.0 1.9L22.0 4.2L25.0 3.4L28.0 1.9L31.0 4.0L34.0 1.8L37.0 3.7L40.0 1.9L43.0 2.0L46.0 3.6L49.0 5.6L52.0 2.2L55.0 2.7L58.0 4.6L61.0 6.1L64.0 4.4L67.0 3.5L70.0 6.3L73.0 1.8L76.0 5.7L79.0 3.0L82.0 2.3L85.0 2.2L88.0 3.1L91.0 5.5L94.0 2.5L97.0 4.4L100.0 4.7L104.0 4.0L106.0 3.4L109.0 4.2L112.0 1.9L116.0 4.0L116.0 4.0L118.1 7.0L117.4 10.0L115.1 13.0L116.0 16.0L116.3 19.0L116.9 22.0L115.6 25.0L116.2 28.0L117.0 31.0L114.6 34.0L115.0 37.0L117.2 40.0L115.6 43.0L115.9 46.0L114.2 49.0L114.9 52.0L117.0 55.0L113.7 58.0L117.8 61.0L116.4 64.0L114.8 67.0L117.7 70.0L116.1 73.0L118.2 76.0L115.2 79.0L114.7 82.0L115.6 85.0L114.2 88.0L116.9 91.0L115.1 94.0L115.5 97.0L115.6 100.0L116.0 104.0L116.2 106.0L114.4 109.0L113.9 112.0L116.0 116.0L116.0 116.0L112.0 117.3L109.0 117.6L106.0 117.7L104.0 116.0L100.0 113.8L97.0 114.2L94.0 116.7L91.0 116.4L88.0 117.1L85.0 114.3L82.0 114.5L79.0 114.2L76.0 115.8L73.0 116.2L70.0 118.0L67.0 114.2L64.0 116.5L61.0 117.2L58.0 117.8L55.0 114.7L52.0 118.1L49.0 117.8L46.0 117.6L43.0 116.2L40.0 118.3L37.0 115.2L34.0 116.5L31.0 117.0L28.0 114.5L25.0 113.6L22.0 115.3L19.0 115.0L16.0 116.0L13.0 118.1L10.0 115.2L7.0 116.1L4.0 116.0L4.0 116.0L5.8 112.0L1.7 109.0L3.3 106.0L4.0 104.0L2.1 100.0L2.3 97.0L1.6 94.0L1.9 91.0L3.2 88.0L2.4 85.0L2.6 82.0L1.9 79.0L1.9 76.0L4.6 73.0L2.1 70.0L3.5 67.0L3.5 64.0L5.4 61.0L5.8 58.0L5.3 55.0L5.9 52.0L1.9 49.0L4.8 46.0L4.6 43.0L4.1 40.0L4.9 37.0L6.2 34.0L4.3 31.0L3.4 28.0L3.6 25.0L1.6 22.0L2.9 19.0L4.0 16.0L4.4 13.0L3.9 10.0L2.7 7.0L4.0 4.0Z' fill='none' stroke='%23ffffff' stroke-opacity='.8' stroke-width='1.4' transform='translate(.6 .8)'/%3E%3C/svg%3E");
+  --ink-torn-soft: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 120' width='120' height='120'%3E%3Cpath d='M4.0 4.0L7.0 3.8L10.0 4.2L13.0 5.4L16.0 4.0L19.0 3.9L22.0 4.0L25.0 4.3L28.0 3.0L31.0 4.0L34.0 4.4L37.0 4.9L40.0 2.7L43.0 3.4L46.0 2.7L49.0 5.0L52.0 4.6L55.0 2.5L58.0 5.5L61.0 5.5L64.0 4.5L67.0 4.4L70.0 2.9L73.0 2.4L76.0 4.1L79.0 2.6L82.0 3.0L85.0 3.2L88.0 2.5L91.0 3.9L94.0 3.8L97.0 5.1L100.0 4.1L104.0 4.0L106.0 4.4L109.0 4.0L112.0 4.5L116.0 4.0L116.0 4.0L116.1 7.0L116.7 10.0L114.4 13.0L116.0 16.0L114.4 19.0L114.9 22.0L115.3 25.0L116.6 28.0L116.9 31.0L116.7 34.0L117.4 37.0L115.1 40.0L116.3 43.0L114.9 46.0L116.4 49.0L114.5 52.0L114.9 55.0L117.6 58.0L116.9 61.0L114.7 64.0L116.1 67.0L114.5 70.0L116.3 73.0L117.4 76.0L115.6 79.0L115.1 82.0L116.7 85.0L117.3 88.0L116.5 91.0L114.5 94.0L115.2 97.0L117.2 100.0L116.0 104.0L116.8 106.0L117.3 109.0L117.4 112.0L116.0 116.0L116.0 116.0L112.0 116.1L109.0 116.4L106.0 115.7L104.0 116.0L100.0 116.8L97.0 115.7L94.0 117.3L91.0 117.4L88.0 116.7L85.0 116.5L82.0 115.1L79.0 116.8L76.0 116.9L73.0 114.4L70.0 117.3L67.0 115.5L64.0 114.9L61.0 116.3L58.0 116.9L55.0 114.8L52.0 116.6L49.0 115.0L46.0 114.5L43.0 116.7L40.0 116.9L37.0 116.3L34.0 117.2L31.0 115.5L28.0 117.2L25.0 115.3L22.0 117.0L19.0 116.2L16.0 116.0L13.0 115.8L10.0 117.0L7.0 115.0L4.0 116.0L4.0 116.0L3.3 112.0L4.4 109.0L5.1 106.0L4.0 104.0L4.2 100.0L3.1 97.0L2.6 94.0L4.7 91.0L3.0 88.0L3.3 85.0L4.3 82.0L5.0 79.0L3.2 76.0L4.7 73.0L3.2 70.0L5.5 67.0L2.5 64.0L2.7 61.0L3.7 58.0L4.3 55.0L5.2 52.0L5.4 49.0L3.0 46.0L5.4 43.0L4.8 40.0L3.0 37.0L3.2 34.0L5.0 31.0L5.3 28.0L2.9 25.0L3.0 22.0L5.2 19.0L4.0 16.0L4.2 13.0L3.9 10.0L5.5 7.0L4.0 4.0Z' fill='%23fbf8f1' stroke='%236f6a60' stroke-opacity='.35' stroke-width='.7'/%3E%3Cpath d='M4.0 4.0L7.0 3.8L10.0 4.2L13.0 5.4L16.0 4.0L19.0 3.9L22.0 4.0L25.0 4.3L28.0 3.0L31.0 4.0L34.0 4.4L37.0 4.9L40.0 2.7L43.0 3.4L46.0 2.7L49.0 5.0L52.0 4.6L55.0 2.5L58.0 5.5L61.0 5.5L64.0 4.5L67.0 4.4L70.0 2.9L73.0 2.4L76.0 4.1L79.0 2.6L82.0 3.0L85.0 3.2L88.0 2.5L91.0 3.9L94.0 3.8L97.0 5.1L100.0 4.1L104.0 4.0L106.0 4.4L109.0 4.0L112.0 4.5L116.0 4.0L116.0 4.0L116.1 7.0L116.7 10.0L114.4 13.0L116.0 16.0L114.4 19.0L114.9 22.0L115.3 25.0L116.6 28.0L116.9 31.0L116.7 34.0L117.4 37.0L115.1 40.0L116.3 43.0L114.9 46.0L116.4 49.0L114.5 52.0L114.9 55.0L117.6 58.0L116.9 61.0L114.7 64.0L116.1 67.0L114.5 70.0L116.3 73.0L117.4 76.0L115.6 79.0L115.1 82.0L116.7 85.0L117.3 88.0L116.5 91.0L114.5 94.0L115.2 97.0L117.2 100.0L116.0 104.0L116.8 106.0L117.3 109.0L117.4 112.0L116.0 116.0L116.0 116.0L112.0 116.1L109.0 116.4L106.0 115.7L104.0 116.0L100.0 116.8L97.0 115.7L94.0 117.3L91.0 117.4L88.0 116.7L85.0 116.5L82.0 115.1L79.0 116.8L76.0 116.9L73.0 114.4L70.0 117.3L67.0 115.5L64.0 114.9L61.0 116.3L58.0 116.9L55.0 114.8L52.0 116.6L49.0 115.0L46.0 114.5L43.0 116.7L40.0 116.9L37.0 116.3L34.0 117.2L31.0 115.5L28.0 117.2L25.0 115.3L22.0 117.0L19.0 116.2L16.0 116.0L13.0 115.8L10.0 117.0L7.0 115.0L4.0 116.0L4.0 116.0L3.3 112.0L4.4 109.0L5.1 106.0L4.0 104.0L4.2 100.0L3.1 97.0L2.6 94.0L4.7 91.0L3.0 88.0L3.3 85.0L4.3 82.0L5.0 79.0L3.2 76.0L4.7 73.0L3.2 70.0L5.5 67.0L2.5 64.0L2.7 61.0L3.7 58.0L4.3 55.0L5.2 52.0L5.4 49.0L3.0 46.0L5.4 43.0L4.8 40.0L3.0 37.0L3.2 34.0L5.0 31.0L5.3 28.0L2.9 25.0L3.0 22.0L5.2 19.0L4.0 16.0L4.2 13.0L3.9 10.0L5.5 7.0L4.0 4.0Z' fill='none' stroke='%23ffffff' stroke-opacity='.8' stroke-width='1.4' transform='translate(.6 .8)'/%3E%3C/svg%3E");
+  --ink-slip: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 60' width='120' height='60'%3E%3Cpath d='M4.0 4.0L7.0 3.1L10.0 4.2L13.0 3.5L16.0 4.0L19.0 4.4L22.0 4.5L25.0 2.4L28.0 2.2L31.0 5.2L34.0 3.1L37.0 3.0L40.0 5.8L43.0 3.9L46.0 5.2L49.0 3.9L52.0 4.5L55.0 2.7L58.0 4.5L61.0 5.3L64.0 4.1L67.0 4.9L70.0 4.6L73.0 2.4L76.0 4.9L79.0 4.3L82.0 3.3L85.0 2.3L88.0 5.3L91.0 3.9L94.0 4.8L97.0 5.4L100.0 4.8L104.0 4.0L106.0 5.5L109.0 3.6L112.0 5.1L116.0 4.0L116.0 4.0L116.2 7.0L114.4 10.0L114.6 13.0L116.0 16.0L117.4 19.0L117.3 22.0L117.0 25.0L114.3 28.0L116.2 31.0L115.5 34.0L116.7 37.0L116.0 40.0L116.0 44.0L116.4 46.0L116.5 49.0L115.7 52.0L116.0 56.0L116.0 56.0L112.0 54.3L109.0 54.6L106.0 56.6L104.0 56.0L100.0 55.2L97.0 57.6L94.0 55.6L91.0 57.6L88.0 54.7L85.0 55.0L82.0 56.7L79.0 57.3L76.0 56.3L73.0 54.9L70.0 57.5L67.0 54.2L64.0 54.7L61.0 57.6L58.0 56.8L55.0 55.7L52.0 54.8L49.0 57.0L46.0 55.2L43.0 55.8L40.0 54.5L37.0 54.3L34.0 54.7L31.0 57.2L28.0 55.4L25.0 54.2L22.0 54.7L19.0 54.5L16.0 56.0L13.0 55.3L10.0 54.5L7.0 55.7L4.0 56.0L4.0 56.0L5.7 52.0L3.3 49.0L5.3 46.0L4.0 44.0L2.4 40.0L2.8 37.0L4.4 34.0L3.7 31.0L2.9 28.0L2.3 25.0L4.4 22.0L2.5 19.0L4.0 16.0L3.3 13.0L5.8 10.0L4.0 7.0L4.0 4.0Z' fill='%23fbf8f1' stroke='%236f6a60' stroke-opacity='.35' stroke-width='.7'/%3E%3Cpath d='M4.0 4.0L7.0 3.1L10.0 4.2L13.0 3.5L16.0 4.0L19.0 4.4L22.0 4.5L25.0 2.4L28.0 2.2L31.0 5.2L34.0 3.1L37.0 3.0L40.0 5.8L43.0 3.9L46.0 5.2L49.0 3.9L52.0 4.5L55.0 2.7L58.0 4.5L61.0 5.3L64.0 4.1L67.0 4.9L70.0 4.6L73.0 2.4L76.0 4.9L79.0 4.3L82.0 3.3L85.0 2.3L88.0 5.3L91.0 3.9L94.0 4.8L97.0 5.4L100.0 4.8L104.0 4.0L106.0 5.5L109.0 3.6L112.0 5.1L116.0 4.0L116.0 4.0L116.2 7.0L114.4 10.0L114.6 13.0L116.0 16.0L117.4 19.0L117.3 22.0L117.0 25.0L114.3 28.0L116.2 31.0L115.5 34.0L116.7 37.0L116.0 40.0L116.0 44.0L116.4 46.0L116.5 49.0L115.7 52.0L116.0 56.0L116.0 56.0L112.0 54.3L109.0 54.6L106.0 56.6L104.0 56.0L100.0 55.2L97.0 57.6L94.0 55.6L91.0 57.6L88.0 54.7L85.0 55.0L82.0 56.7L79.0 57.3L76.0 56.3L73.0 54.9L70.0 57.5L67.0 54.2L64.0 54.7L61.0 57.6L58.0 56.8L55.0 55.7L52.0 54.8L49.0 57.0L46.0 55.2L43.0 55.8L40.0 54.5L37.0 54.3L34.0 54.7L31.0 57.2L28.0 55.4L25.0 54.2L22.0 54.7L19.0 54.5L16.0 56.0L13.0 55.3L10.0 54.5L7.0 55.7L4.0 56.0L4.0 56.0L5.7 52.0L3.3 49.0L5.3 46.0L4.0 44.0L2.4 40.0L2.8 37.0L4.4 34.0L3.7 31.0L2.9 28.0L2.3 25.0L4.4 22.0L2.5 19.0L4.0 16.0L3.3 13.0L5.8 10.0L4.0 7.0L4.0 4.0Z' fill='none' stroke='%23ffffff' stroke-opacity='.8' stroke-width='1.4' transform='translate(.6 .8)'/%3E%3Cpath d='M98 39.6L110.4 39L111 51.6L98.4 52Z' fill='%23b0302a' fill-opacity='.9'/%3E%3Cpath d='M101 42h7v3h-4v4h4M101 45v4' fill='none' stroke='%23fbe9e4' stroke-width='1.1'/%3E%3C/svg%3E");
+  --ink-mount: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 80' width='120' height='80'%3E%3Crect x='4' y='6' width='112' height='68' fill='%23d9d4c6'/%3E%3Crect x='4' y='6' width='112' height='68' fill='none' stroke='%239c958a' stroke-width='.6'/%3E%3Crect x='11' y='14' width='98' height='52' fill='%23fbf8f1' stroke='%238a857a' stroke-width='.6'/%3E%3Crect x='0' y='0.00' width='120' height='1.25' fill='%23141311'/%3E%3Crect x='0' y='1.20' width='120' height='1.25' fill='%232e2b27'/%3E%3Crect x='0' y='2.40' width='120' height='1.25' fill='%234a463f'/%3E%3Crect x='0' y='3.60' width='120' height='1.25' fill='%232e2b27'/%3E%3Crect x='0' y='4.80' width='120' height='1.25' fill='%23141311'/%3E%3Crect x='0' y='72.00' width='120' height='1.65' fill='%23141311'/%3E%3Crect x='0' y='73.60' width='120' height='1.65' fill='%232e2b27'/%3E%3Crect x='0' y='75.20' width='120' height='1.65' fill='%234a463f'/%3E%3Crect x='0' y='76.80' width='120' height='1.65' fill='%232e2b27'/%3E%3Crect x='0' y='78.40' width='120' height='1.65' fill='%23141311'/%3E%3Crect x='0' y='71' width='4' height='10' rx='1.4' fill='%23b8a06a'/%3E%3Crect x='116' y='71' width='4' height='10' rx='1.4' fill='%23b8a06a'/%3E%3C/svg%3E");
+  /* assets:end */
+  --ink-drop: drop-shadow(0 3px 6px rgba(60, 45, 20, 0.16));
+  --ink-drop-lg: drop-shadow(0 10px 20px rgba(60, 45, 20, 0.22));
+}
+
+html[data-skin='ink'] .msg-user .bubble,
+html[data-skin='ink'] .tool,
+html[data-skin='ink'] .plan,
+html[data-skin='ink'] .popover,
+html[data-skin='ink'] .modal,
+html[data-skin='ink'] .toast,
+html[data-skin='ink'] .starter,
+html[data-skin='ink'] .starter:hover,
+html[data-skin='ink'] .skin-card {
+  border-radius: 0;
+  box-shadow: none;
+  backdrop-filter: none;
+  background: none;
+  border-color: transparent;
+  border-style: solid;
+  -webkit-mask: none;
+}
+
+/* Torn rice paper: tool cards, the plan, menus, dialogs, starters. */
+html[data-skin='ink'] :is(.tool, .plan, .popover, .modal, .toast, .starter, .skin-card) {
+  border-width: 10px;
+  border-image: var(--ink-torn) 16 fill / 16px round;
+}
+html[data-skin='ink'] :is(.tool, .plan, .starter, .skin-card) {
+  filter: var(--ink-drop);
+}
+html[data-skin='ink'] :is(.popover, .modal, .toast) {
+  border-image-source: var(--ink-torn-soft);
+  filter: var(--ink-drop-lg);
+}
+html[data-skin='ink'] .tool {
+  overflow: visible;
+}
+html[data-skin='ink'] .tool-body {
+  border-top: none;
+  background: var(--dry-line) left top / 100% 3px no-repeat;
+}
+html[data-skin='ink'] .plan-head {
+  font-family: var(--font-display);
+  letter-spacing: 0.04em;
+}
+html[data-skin='ink'] .starter {
+  padding: 2px 4px;
+}
+html[data-skin='ink'] .starter:hover {
+  transform: translateY(-2px) rotate(-0.3deg);
+  filter: var(--ink-drop-lg);
+}
+html[data-skin='ink'] .skin-card {
+  padding: 0 0 2px;
+}
+html[data-skin='ink'] .skin-card.on {
+  filter: drop-shadow(0 0 0.8px #1c1b19) drop-shadow(0 0 0.5px #1c1b19) var(--ink-drop);
+}
+html[data-skin='ink'] .skin-swatch {
+  border-radius: 0;
+}
+
+/* User message: a strip of 宣纸 with a small seal in its corner. */
+html[data-skin='ink'] .msg-user .bubble {
+  border-width: 8px 20px 12px 10px;
+  border-image: var(--ink-slip) 16 24 22 16 fill / 16px 24px 22px 16px round;
+  padding: 2px 10px 2px 4px;
+  filter: var(--ink-drop);
+}
+
+/* Approval: a mounted scroll with dark rods, a silk mount and a seal. */
+html[data-skin='ink'] :is(.tool.waiting, .perm-standalone) {
+  border-width: 14px 11px;
+  border-image: var(--ink-mount) 16 14 fill / 16px 14px stretch;
+  filter: drop-shadow(0 6px 14px rgba(40, 30, 15, 0.28));
+}
+html[data-skin='ink'] .perm {
+  background: var(--dry-line) left top / 100% 3px no-repeat;
+  border-top: none;
+}
+html[data-skin='ink'] .perm .perm-q {
+  font-family: var(--font-display);
+  font-size: 15px;
+  letter-spacing: 0.06em;
+}
+
+/* Sidebar: a hanging scroll with a rod at the top and a heavier one below. */
+html[data-skin='ink'] .sidebar {
+  background:
+    linear-gradient(180deg, #141311, #4a463f 45%, #141311) left top / 100% 7px no-repeat,
+    linear-gradient(180deg, #141311, #4a463f 45%, #141311) left bottom / 100% 10px no-repeat,
+    linear-gradient(90deg, #d9d4c6 0 6px, transparent 6px calc(100% - 9px), #d9d4c6 calc(100% - 9px)) left top / 100% 100% no-repeat,
+    var(--dry-line) right center / 3px 100% no-repeat,
+    var(--bg-side);
+}
+
+/* Tables: a 三线表, three dry-brush rules and no grid. */
+html[data-skin='ink'] .md table {
+  background:
+    var(--dry-line) left top / 100% 4px no-repeat,
+    var(--dry-line) left bottom / 100% 4px no-repeat;
+  padding: 4px 0;
+  width: max-content;
+  max-width: 100%;
+}
+html[data-skin='ink'] .md th,
+html[data-skin='ink'] .md td {
+  border: none;
+}
+html[data-skin='ink'] .md th {
+  background: var(--dry-line) left bottom / 100% 2px no-repeat;
+  font-family: var(--font-display);
+  letter-spacing: 0.06em;
+}

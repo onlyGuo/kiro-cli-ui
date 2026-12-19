@@ -1,9 +1,12 @@
 import { Loader2 } from 'lucide-react'
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import { useT } from '../lib/i18n'
+import { useStore } from '../lib/store'
+import { SkinSpinner } from '../skins/effects'
 
 export function Spinner({ size = 14 }: { size?: number }) {
-  return <Loader2 size={size} className="spin" />
+  const skin = useStore((s) => s.prefs?.skin || 'none')
+  return (skin !== 'none' && <SkinSpinner skin={skin} size={size} />) || <Loader2 size={size} className="spin" />
 }
 
 export function Switch({ on, onChange, disabled }: { on: boolean; onChange: (v: boolean) => void; disabled?: boolean }) {
@@ -59,6 +62,49 @@ export function useDismiss<T extends HTMLElement>(open: boolean, close: () => vo
   return ref
 }
 
+/**
+ * Viewport coordinates for a popover anchored to `ref`. The popover closes
+ * when anything outside it scrolls, since it would no longer line up.
+ */
+function useFixedPosition(
+  active: boolean | undefined,
+  ref: RefObject<HTMLElement | null>,
+  popRef: RefObject<HTMLElement | null>,
+  close: () => void,
+  align: 'left' | 'right',
+  up?: boolean
+): CSSProperties {
+  const [pos, setPos] = useState<CSSProperties>({ position: 'fixed', visibility: 'hidden' })
+  useLayoutEffect(() => {
+    if (!active || !ref.current) return
+    const r = ref.current.getBoundingClientRect()
+    const vw = window.innerWidth
+    const vh = window.innerHeight
+    const p = popRef.current?.getBoundingClientRect()
+    const h = p?.height ?? 0
+    const w = p?.width ?? 0
+    // Flip vertically when the preferred side has no room.
+    const goUp = up ? r.top - 6 - h >= 4 || vh - r.bottom < h + 10 : vh - r.bottom - 6 - h < 4 && r.top > vh - r.bottom
+    const left = align === 'left' ? Math.min(r.left, vw - w - 4) : r.right - w
+    setPos({
+      position: 'fixed',
+      left: Math.max(4, left),
+      ...(goUp ? { bottom: vh - r.top + 6 } : { top: r.bottom + 6 })
+    })
+    const onScroll = (e: Event) => {
+      if (!(ref.current && e.target instanceof Node && ref.current.contains(e.target))) close()
+    }
+    const onResize = () => close()
+    window.addEventListener('scroll', onScroll, true)
+    window.addEventListener('resize', onResize)
+    return () => {
+      window.removeEventListener('scroll', onScroll, true)
+      window.removeEventListener('resize', onResize)
+    }
+  }, [active]) // eslint-disable-line react-hooks/exhaustive-deps
+  return pos
+}
+
 export interface MenuEntry {
   key: string
   label: ReactNode
@@ -80,7 +126,8 @@ export function Dropdown({
   open: openProp,
   onOpenChange,
   width,
-  header
+  header,
+  fixed
 }: {
   trigger: (open: boolean, toggle: () => void) => ReactNode
   entries: MenuEntry[] | (() => MenuEntry[])
@@ -90,6 +137,8 @@ export function Dropdown({
   onOpenChange?: (v: boolean) => void
   width?: number
   header?: ReactNode
+  /** Position against the viewport so a scrolling parent cannot clip the menu. */
+  fixed?: boolean
 }) {
   const t = useT()
   const [q, setQ] = useState('')
@@ -101,6 +150,8 @@ export function Dropdown({
     onOpenChange?.(v)
   }
   const ref = useDismiss<HTMLDivElement>(open, () => setOpen(false))
+  const popRef = useRef<HTMLDivElement>(null)
+  const pos = useFixedPosition(fixed && open, ref, popRef, () => setOpen(false), align, up)
   const all = open ? (typeof entries === 'function' ? entries() : entries) : []
   const searchable = all.length >= 8
   const ql = q.trim().toLowerCase()
@@ -111,8 +162,9 @@ export function Dropdown({
       {trigger(open, () => setOpen(!open))}
       {open && (
         <div
-          className={`popover ${up ? 'up' : ''}`}
-          style={{ [align]: 0, top: up ? undefined : 'calc(100% + 6px)', minWidth: width }}
+          ref={popRef}
+          className={`popover ${up && !fixed ? 'up' : ''}`}
+          style={fixed ? { ...pos, minWidth: width } : { [align]: 0, top: up ? undefined : 'calc(100% + 6px)', minWidth: width }}
         >
           {header && <div className="popover-head">{header}</div>}
           {searchable && (

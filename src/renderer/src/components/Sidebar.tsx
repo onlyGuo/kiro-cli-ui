@@ -1,12 +1,17 @@
 import {
   ChevronRight,
+  Copy,
   Folder,
+  FolderOpen,
   FolderPlus,
   MoreHorizontal,
   PanelLeftClose,
   Pencil,
+  Pin,
+  PinOff,
   RefreshCw,
   Settings,
+  Settings2,
   ShieldAlert,
   SquarePen,
   SquareTerminal,
@@ -14,11 +19,13 @@ import {
   UserRound
 } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { relTime } from '../lib/api'
-import { deleteSession, loadSession, newChat, refreshList, removeWorkspace, renameSession, setTrust } from '../lib/client'
-import { set, useStore, type SessionSummary } from '../lib/store'
+import type { ApprovalPreset, WorkspacePref } from '../../../shared/ipc'
+import { api, basename, relTime } from '../lib/api'
+import { deleteSession, loadSession, newChat, refreshList, removeWorkspace, renameSession, setTrust, updateWorkspace } from '../lib/client'
+import { set, toast, useStore, type SessionSummary } from '../lib/store'
 import { pickWorkspace } from '../views/ChatView'
-import { Dropdown, Spinner } from './ui'
+import { skinOf } from '../lib/skins'
+import { Dropdown, Field, Modal, Seg, Spinner, Switch } from './ui'
 import { useT } from '../lib/i18n'
 
 function SessionRow({ cwd, s }: { cwd: string; s: SessionSummary }) {
@@ -27,9 +34,10 @@ function SessionRow({ cwd, s }: { cwd: string; s: SessionSummary }) {
   const live = useStore((st) => st.sessions[s.sessionId])
   const [editing, setEditing] = useState(false)
   const [title, setTitle] = useState('')
+  const [menu, setMenu] = useState(false)
   const name = live?.title || s.title || t('Untitled session')
   return (
-    <div className={`sess ${active ? 'active' : ''}`} onClick={() => !editing && loadSession(cwd, s.sessionId)} title={s.sessionId}>
+    <div className={`sess ${active ? 'active' : ''} ${menu ? 'menu-open' : ''}`} onClick={() => !editing && loadSession(cwd, s.sessionId)} title={s.sessionId}>
       {editing ? (
         <input
           className="input"
@@ -52,7 +60,8 @@ function SessionRow({ cwd, s }: { cwd: string; s: SessionSummary }) {
           {live?.running ? <Spinner size={11} /> : <span className="time">{relTime(s.updatedAt)}</span>}
           <span className="sess-actions" onClick={(e) => e.stopPropagation()}>
             <Dropdown
-              align="right"
+              fixed
+              onOpenChange={setMenu}
               entries={[
                 {
                   key: 'rename',
@@ -84,12 +93,15 @@ function SessionRow({ cwd, s }: { cwd: string; s: SessionSummary }) {
   )
 }
 
-function WorkspaceGroup({ path, name, trust }: { path: string; name: string; trust: string }) {
+function WorkspaceGroup({ ws }: { ws: WorkspacePref }) {
   const t = useT()
+  const { path, name, trust } = ws
   const list = useStore((s) => s.lists[path])
   const current = useStore((s) => s.activeCwd === path)
   const [open, setOpen] = useState(current)
   const [showAll, setShowAll] = useState(false)
+  const [menu, setMenu] = useState(false)
+  const [settings, setSettings] = useState(false)
 
   useEffect(() => {
     if (current) setOpen(true)
@@ -103,26 +115,43 @@ function WorkspaceGroup({ path, name, trust }: { path: string; name: string; tru
   return (
     <div className="ws">
       <div
-        className={`ws-head ${current ? 'current' : ''}`}
+        className={`ws-head ${current ? 'current' : ''} ${menu ? 'menu-open' : ''}`}
         onClick={() => {
           setOpen(!open)
           set({ activeCwd: path, view: 'chat' })
           if (!current) set({ activeSessionId: null })
         }}
-        title={path}
       >
         <ChevronRight size={13} style={{ transform: open ? 'rotate(90deg)' : undefined, transition: '0.12s', flex: 'none' }} />
         <Folder size={14} style={{ flex: 'none' }} />
-        <span className="grow ellipsis">{name}</span>
+        <span className="grow ellipsis" title={path}>
+          {name}
+        </span>
+        {ws.pinned && <Pin size={11} style={{ color: 'var(--fg-3)', flex: 'none' }} />}
         {trust === 'untrusted' && <ShieldAlert size={13} style={{ color: 'var(--warn)' }} />}
         <span className="ws-actions" onClick={(e) => e.stopPropagation()}>
           <button className="icon-btn sm" title={t('New chat here')} onClick={() => newChat(path)}>
             <SquarePen size={13} />
           </button>
           <Dropdown
-            align="right"
+            fixed
             width={220}
-            entries={[
+            onOpenChange={setMenu}
+            entries={() => [
+              { key: 'settings', label: t('Project settings…'), icon: <Settings2 size={13} />, onSelect: () => setSettings(true) },
+              {
+                key: 'pin',
+                label: ws.pinned ? t('Unpin') : t('Pin to top'),
+                icon: ws.pinned ? <PinOff size={13} /> : <Pin size={13} />,
+                onSelect: () => updateWorkspace(path, { pinned: !ws.pinned })
+              },
+              { key: 'reveal', label: t('Show in Finder'), icon: <FolderOpen size={13} />, onSelect: () => api.shell.reveal(path) },
+              {
+                key: 'copy',
+                label: t('Copy path'),
+                icon: <Copy size={13} />,
+                onSelect: () => navigator.clipboard.writeText(path).then(() => toast(t('Copied')))
+              },
               { key: 'refresh', label: t('Refresh sessions'), icon: <RefreshCw size={13} />, onSelect: () => refreshList(path) },
               {
                 key: 'trust',
@@ -141,6 +170,7 @@ function WorkspaceGroup({ path, name, trust }: { path: string; name: string; tru
           />
         </span>
       </div>
+      {settings && <ProjectSettings ws={ws} onClose={() => setSettings(false)} />}
       {open && (
         <div>
           {list?.loading && !items.length && (
@@ -168,13 +198,120 @@ function WorkspaceGroup({ path, name, trust }: { path: string; name: string; tru
   )
 }
 
+type Inherit<T> = T | 'inherit'
+
+function ProjectSettings({ ws, onClose }: { ws: WorkspacePref; onClose: () => void }) {
+  const t = useT()
+  const [name, setName] = useState(ws.name)
+  const [pinned, setPinned] = useState(!!ws.pinned)
+  const [trusted, setTrusted] = useState(ws.trust !== 'untrusted')
+  const [preset, setPreset] = useState<Inherit<ApprovalPreset>>(ws.approvalPreset ?? 'inherit')
+  const [sandbox, setSandbox] = useState<Inherit<'default' | 'on' | 'off'>>(ws.sandbox ?? 'inherit')
+  const folder = basename(ws.path)
+  const save = async () => {
+    onClose()
+    await updateWorkspace(ws.path, {
+      name,
+      pinned,
+      trust: trusted ? 'trusted' : 'untrusted',
+      approvalPreset: preset === 'inherit' ? undefined : preset,
+      sandbox: sandbox === 'inherit' ? undefined : sandbox
+    })
+  }
+  return (
+    <Modal
+        title={t('Project settings')}
+        width={560}
+        onClose={onClose}
+        footer={
+          <>
+            <button className="btn sm" onClick={onClose}>
+              {t('Cancel')}
+            </button>
+            <button className="btn sm accent" onClick={save}>
+              {t('Save')}
+            </button>
+          </>
+        }
+      >
+        <div className="panel">
+          <Field label={t('Name')} desc={t('Shown in the sidebar. Leave empty to use the folder name.')}>
+            <input
+              className="input"
+              style={{ width: 200 }}
+              autoFocus
+              value={name}
+              placeholder={folder}
+              onChange={(e) => setName(e.target.value)}
+              onKeyDown={(e) => e.key === 'Enter' && save()}
+            />
+          </Field>
+          <Field label={t('Location')} desc={<span className="mono" style={{ wordBreak: 'break-all' }}>{ws.path}</span>}>
+            <button className="btn sm" onClick={() => api.shell.reveal(ws.path)}>
+              {t('Show in Finder')}
+            </button>
+          </Field>
+          <Field label={t('Pin to top')}>
+            <Switch on={pinned} onChange={setPinned} />
+          </Field>
+          <Field label={t('Trust this workspace')} desc={t('Load its hooks, agents and MCP servers. Changing this restarts the agent for this project.')}>
+            <Switch on={trusted} onChange={setTrusted} />
+          </Field>
+          <Field label={t('Approval policy for new sessions')} desc={t('Overrides the global setting for this project.')}>
+            <Seg
+              value={preset}
+              onChange={setPreset}
+              options={[
+                { value: 'inherit', label: t('Global') },
+                { value: 'ask', label: t('Ask') },
+                { value: 'read', label: t('Read only') },
+                { value: 'auto', label: t('Auto edit') },
+                { value: 'full', label: t('Full access') }
+              ]}
+            />
+          </Field>
+          <Field label={t('Local command sandbox')} desc={t('Overrides the global setting for this project.')}>
+            <Seg
+              value={sandbox}
+              onChange={setSandbox}
+              options={[
+                { value: 'inherit', label: t('Global') },
+                { value: 'default', label: t('Default') },
+                { value: 'on', label: t('On') },
+                { value: 'off', label: t('Off') }
+              ]}
+            />
+          </Field>
+        </div>
+    </Modal>
+  )
+}
+
+/** A banner that cycles through the skin's mottos, if it has any. */
+function SkinSlogan() {
+  const slogans = skinOf(useStore((s) => s.prefs?.skin)).slogans
+  const [i, setI] = useState(0)
+  useEffect(() => {
+    if (!slogans?.length) return
+    const id = setInterval(() => setI((x) => x + 1), 8000)
+    return () => clearInterval(id)
+  }, [slogans])
+  if (!slogans?.length) return null
+  const text = slogans[i % slogans.length]
+  return (
+    <div className="skin-slogan" aria-hidden>
+      <span key={text}>{text}</span>
+    </div>
+  )
+}
+
 export function Sidebar() {
   const t = useT()
   const workspaces = useStore((s) => s.prefs?.workspaces || [])
   const view = useStore((s) => s.view)
   const tab = useStore((s) => s.settingsTab)
   const activeCwd = useStore((s) => s.activeCwd)
-  const sorted = [...workspaces].sort((a, b) => b.lastOpened - a.lastOpened)
+  const sorted = [...workspaces].sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || b.lastOpened - a.lastOpened)
   return (
     <aside className="sidebar">
       <div className="sidebar-top drag">
@@ -198,9 +335,10 @@ export function Sidebar() {
         </div>
         {sorted.length === 0 && <div className="muted small" style={{ padding: '6px 10px' }}>{t('Open a folder to start.')}</div>}
         {sorted.map((w) => (
-          <WorkspaceGroup key={w.path} path={w.path} name={w.name} trust={w.trust} />
+          <WorkspaceGroup key={w.path} ws={w} />
         ))}
       </div>
+      <SkinSlogan />
       <div className="sidebar-bottom">
         <button className={`nav-item ${view === 'terminal' ? 'active' : ''}`} onClick={() => set({ view: view === 'terminal' ? 'chat' : 'terminal' })}>
           <SquareTerminal size={15} /> {t('Terminal')}

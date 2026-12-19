@@ -1,7 +1,7 @@
 // ACP client behaviour: connection lifecycle, sessions, prompts, permissions
 // and Kiro extension routing. All protocol state lands in the zustand store.
 
-import type { AcpEvent, ApprovalPreset, RpcError } from '../../../shared/ipc'
+import type { AcpEvent, ApprovalPreset, McpServerSpec, RpcError, WorkspacePref } from '../../../shared/ipc'
 import { api, basename, cli } from './api'
 import {
   addNotice,
@@ -67,13 +67,33 @@ function presetIds(p: ApprovalPreset): string[] {
   }
 }
 
-function kiroSessionMeta(connId: string, extra: Record<string, unknown> = {}) {
+let computerSpec: Promise<McpServerSpec | null> | null = null
+
+/** MCP servers this app adds to every session it opens. */
+async function sessionMcp(): Promise<McpServerSpec[]> {
+  if (!get().prefs?.computerUse) return []
+  computerSpec ??= api.computer.server().catch(() => null)
+  const spec = await computerSpec
+  return spec ? [spec] : []
+}
+
+/** Global session prefs with the workspace's overrides applied. */
+export function effectivePrefs(cwd: string | null | undefined) {
   const prefs = get().prefs
+  const ws = cwd ? prefs?.workspaces.find((w) => w.path === cwd) : undefined
+  return {
+    approvalPreset: ws?.approvalPreset ?? prefs?.approvalPreset ?? 'ask',
+    sandbox: ws?.sandbox ?? prefs?.sandbox ?? 'default'
+  }
+}
+
+function kiroSessionMeta(connId: string, extra: Record<string, unknown> = {}) {
+  const prefs = effectivePrefs(get().conns[connId]?.cwd)
   const kiro: Record<string, unknown> = { ...extra }
-  const presets = presetIds(prefs?.approvalPreset || 'ask')
+  const presets = presetIds(prefs.approvalPreset)
   if (presets.length) kiro.policyPreset = presets
   const sandboxCap = caps(connId)?._meta?.kiro?.sessionSandbox === true
-  if (sandboxCap && prefs?.sandbox && prefs.sandbox !== 'default') kiro.localSandbox = prefs.sandbox === 'on'
+  if (sandboxCap && prefs.sandbox !== 'default') kiro.localSandbox = prefs.sandbox === 'on'
   return Object.keys(kiro).length ? { _meta: { kiro } } : {}
 }
 
@@ -179,7 +199,7 @@ export async function newChat(cwd: string, firstPrompt?: ContentBlock[]): Promis
   }
   let r: any
   try {
-    r = await request(connId, 'session/new', { cwd, mcpServers: [], ...kiroSessionMeta(connId) })
+    r = await request(connId, 'session/new', { cwd, mcpServers: await sessionMcp(), ...kiroSessionMeta(connId) })
   } catch (e: any) {
     if (isAuthError(e)) patchConn(connId, { status: 'auth', error: e.message })
     else toast(t('Could not create a session: {error}', { error: e.message }), 'error')
@@ -218,7 +238,7 @@ export async function loadSession(cwd: string, sessionId: string, force = false)
   const s = newSession(sessionId, connId, cwd, { loading: true, title: summary?.title })
   set((st) => ({ sessions: { ...st.sessions, [sessionId]: s }, activeSessionId: sessionId, activeCwd: cwd, view: 'chat' }))
   try {
-    const r = await request(connId, 'session/load', { sessionId, cwd, mcpServers: [], ...kiroSessionMeta(connId) })
+    const r = await request(connId, 'session/load', { sessionId, cwd, mcpServers: await sessionMcp(), ...kiroSessionMeta(connId) })
     patchSession(sessionId, (x) => ({
       ...x,
       loading: false,
@@ -307,7 +327,7 @@ export async function forkSession(sessionId: string, cursorId?: string) {
     const r = await request(s.connId, 'session/fork', {
       sessionId,
       cwd: s.cwd,
-      mcpServers: [],
+      mcpServers: await sessionMcp(),
       ...(cursorId ? { cursorId } : {}),
       ...kiroSessionMeta(s.connId)
     })
@@ -480,9 +500,20 @@ export async function removeWorkspace(path: string) {
 }
 
 export async function setTrust(path: string, trust: 'trusted' | 'untrusted') {
+  await updateWorkspace(path, { trust })
+}
+
+/** Saves workspace settings. A trust change restarts the agent process. */
+export async function updateWorkspace(path: string, patch: Partial<Omit<WorkspacePref, 'path'>>) {
   const prefs = get().prefs!
-  set({ prefs: await api.prefs.set({ workspaces: prefs.workspaces.map((w) => (w.path === path ? { ...w, trust } : w)) }) })
-  if (get().connByCwd[path]) await reconnect(path)
+  const before = prefs.workspaces.find((w) => w.path === path)
+  if (!before) return
+  const next: WorkspacePref = { ...before, ...patch }
+  if (patch.name !== undefined) next.name = patch.name.trim() || basename(path)
+  // Drop cleared overrides so the file stays tidy and "follow global" is explicit.
+  for (const k of ['approvalPreset', 'sandbox', 'pinned'] as const) if (next[k] === undefined || next[k] === false) delete next[k]
+  set({ prefs: await api.prefs.set({ workspaces: prefs.workspaces.map((w) => (w.path === path ? next : w)) }) })
+  if (next.trust !== before.trust && get().connByCwd[path]) await reconnect(path)
 }
 
 // ---------------------------------------------------------------------------

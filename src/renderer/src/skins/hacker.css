@@ -1,0 +1,651 @@
+/* ======================================================================
+   黑客 Hacker terminal
+   A CRT monitor: plastic bezel, curved glass with scanlines, a chin with
+   a power LED and physical buttons. The UI turns into a terminal: buttons
+   read [ like this ], switches read [ON]/[OFF], the sidebar is a file tree,
+   messages are shell lines.
+   ====================================================================== */
+
+html[data-skin='hacker'] {
+  --font: 'SF Mono', 'JetBrains Mono', Menlo, ui-monospace, 'PingFang SC', monospace;
+  --font-display: var(--font);
+  --skin-bg: radial-gradient(ellipse at center, #031207, #000 75%);
+  --bg: #010802;
+  --bg-main: rgba(0, 10, 3, 0.68);
+  --bg-side: rgba(0, 14, 4, 0.84);
+  --bg-elev: rgba(2, 18, 6, 0.95);
+  --bg-sunk: rgba(0, 36, 12, 0.55);
+  --bg-hover: rgba(0, 255, 102, 0.08);
+  --bg-active: rgba(0, 255, 102, 0.15);
+  --fg: #a8ffc4;
+  --fg-2: #4fe07f;
+  --fg-3: #2b9a52;
+  --border: rgba(0, 255, 102, 0.22);
+  --border-strong: rgba(0, 255, 102, 0.4);
+  --shadow: 0 0 0 1px rgba(0, 255, 102, 0.25), 0 0 24px rgba(0, 255, 102, 0.12);
+  --code-bg: rgba(0, 22, 7, 0.9);
+  --accent: #00ff66;
+  --accent-strong: #00cc52;
+  --accent-soft: rgba(0, 255, 102, 0.14);
+  --ok: #00ff66;
+  --warn: #ffd000;
+  --err: #ff3b5c;
+  --logo-bg: #000;
+  --glass: blur(4px);
+  --enter-anim: glitch-in;
+  --enter-dur: 0.36s;
+  --word-anim: term-word;
+  --word-dur: 0.5s;
+  --radius: 0px;
+}
+html[data-skin='hacker'] body {
+  text-shadow: 0 0 6px rgba(0, 255, 102, 0.3);
+}
+html[data-skin='hacker'] *,
+html[data-skin='hacker'] *::before,
+html[data-skin='hacker'] *::after {
+  border-radius: 0 !important;
+}
+html[data-skin='hacker'] ::selection {
+  background: #00ff66;
+  color: #000;
+}
+
+html[data-skin='hacker'] .skin-window::after {
+  content: '';
+  /* Curved glass: dark edges, a faint bulge. */
+  box-shadow:
+    inset 0 0 70px rgba(0, 0, 0, 0.85),
+    inset 0 0 14px rgba(0, 255, 102, 0.15);
+}
+
+@keyframes led {
+  50% {
+    opacity: 0.55;
+  }
+}
+
+/* Glass reflection and scanlines over everything on the screen. */
+html[data-skin='hacker'] .crt-glass {
+  position: absolute;
+  top: 0px;
+  right: 0px;
+  bottom: 0px;
+  left: 0px;
+  border-radius: 22px / 18px !important;
+  background:
+    linear-gradient(160deg, rgba(255, 255, 255, 0.05) 0%, transparent 28%),
+    repeating-linear-gradient(180deg, rgba(0, 0, 0, 0.16) 0 1px, transparent 1px 3px);
+  mix-blend-mode: normal;
+  animation: crt-flicker 6s steps(1) infinite;
+}
+html[data-skin='hacker'] .skin-particles {
+  opacity: 0.3;
+}
+html[data-skin='hacker'] .skin-veil {
+  background: radial-gradient(ellipse at center, transparent 55%, rgba(0, 0, 0, 0.7) 100%);
+}
+
+/* ---------- the terminal UI ---------- */
+
+html[data-skin='hacker'] .sidebar {
+  border-right: 1px dashed rgba(0, 255, 102, 0.35);
+}
+html[data-skin='hacker'] .header {
+  border-bottom: 1px dashed rgba(0, 255, 102, 0.35);
+}
+html[data-skin='hacker'] .header-title::before {
+  content: '~/';
+  color: var(--fg-3);
+}
+html[data-skin='hacker'] .sidebar .menu-group::before {
+  content: '# ';
+}
+/* The workspace list is a file tree. */
+html[data-skin='hacker'] .ws-head svg {
+  display: none;
+}
+html[data-skin='hacker'] .ws-head .ws-actions svg {
+  display: inline;
+}
+html[data-skin='hacker'] .ws-head > .grow::before {
+  content: 'drwx ';
+  color: var(--fg-3);
+}
+html[data-skin='hacker'] .ws-head > .grow::after {
+  content: '/';
+}
+html[data-skin='hacker'] .sess {
+  padding-left: 14px;
+}
+html[data-skin='hacker'] .sess::before {
+  content: '├── ';
+  color: var(--fg-3);
+  white-space: pre;
+}
+html[data-skin='hacker'] .ws > div > .sess:last-child::before {
+  content: '└── ';
+}
+html[data-skin='hacker'] .sess.active,
+html[data-skin='hacker'] .nav-item.active,
+html[data-skin='hacker'] .menu-item:hover,
+html[data-skin='hacker'] .menu-item.sel {
+  background: #00ff66;
+  color: #001a08;
+  text-shadow: none;
+  --fg-3: #003b14;
+}
+html[data-skin='hacker'] .nav-item::before {
+  content: '>';
+  width: 1ch;
+  color: var(--fg-3);
+}
+html[data-skin='hacker'] .nav-item.active::before {
+  color: #001a08;
+}
+
+/* Buttons are [ bracketed ] and invert on hover. */
+html[data-skin='hacker'] .btn {
+  border: none;
+  background: none;
+  padding: 0 6px;
+  color: var(--accent);
+  text-transform: lowercase;
+}
+html[data-skin='hacker'] .btn::before {
+  content: '[';
+  color: var(--fg-3);
+}
+html[data-skin='hacker'] .btn::after {
+  content: ']';
+  color: var(--fg-3);
+}
+html[data-skin='hacker'] .btn:hover,
+html[data-skin='hacker'] .btn.accent {
+  background: #00ff66;
+  color: #001a08;
+  text-shadow: none;
+}
+html[data-skin='hacker'] .btn:hover::before,
+html[data-skin='hacker'] .btn:hover::after,
+html[data-skin='hacker'] .btn.accent::before,
+html[data-skin='hacker'] .btn.accent::after {
+  color: #001a08;
+}
+html[data-skin='hacker'] .btn.accent:hover {
+  background: #a8ffc4;
+}
+html[data-skin='hacker'] .icon-btn:hover,
+html[data-skin='hacker'] .chip:hover {
+  background: rgba(0, 255, 102, 0.15);
+  box-shadow: inset 0 0 0 1px rgba(0, 255, 102, 0.5);
+}
+html[data-skin='hacker'] .chip::before {
+  content: '<';
+  color: var(--fg-3);
+}
+html[data-skin='hacker'] .chip::after {
+  content: '>';
+  color: var(--fg-3);
+}
+/* Send reads RUN, stop reads KILL. */
+html[data-skin='hacker'] .send {
+  width: auto;
+  height: 28px;
+  padding: 0 10px;
+  background: #00ff66;
+  color: #001a08;
+  text-shadow: none;
+  font: 700 12px/1 var(--mono);
+  box-shadow: 0 0 12px rgba(0, 255, 102, 0.5);
+}
+html[data-skin='hacker'] .send svg {
+  display: none;
+}
+html[data-skin='hacker'] .send::after {
+  content: '[RUN]';
+}
+html[data-skin='hacker'] .send.stop {
+  background: #ff3b5c;
+  box-shadow: 0 0 12px rgba(255, 59, 92, 0.6);
+}
+html[data-skin='hacker'] .send.stop::after {
+  content: '[KILL]';
+}
+html[data-skin='hacker'] .send:disabled {
+  opacity: 0.35;
+  box-shadow: none;
+}
+/* Switches print their state. */
+html[data-skin='hacker'] .switch {
+  width: 46px;
+  flex-shrink: 0;
+  white-space: nowrap;
+  height: 20px;
+  background: none;
+  box-shadow: none;
+}
+html[data-skin='hacker'] .switch::after {
+  content: '[OFF]';
+  position: static;
+  width: auto;
+  height: auto;
+  background: none;
+  box-shadow: none;
+  font: 700 12px/20px var(--mono);
+  color: var(--fg-3);
+}
+html[data-skin='hacker'] .switch.on {
+  background: none;
+}
+html[data-skin='hacker'] .switch.on::after {
+  content: '[ON ]';
+  color: #00ff66;
+  text-shadow: 0 0 8px #00ff66;
+}
+/* Segmented controls are radio lists: (*) chosen ( ) not. */
+html[data-skin='hacker'] .seg {
+  background: none;
+  border: none;
+  gap: 8px;
+}
+html[data-skin='hacker'] .seg button {
+  padding: 2px 2px;
+}
+html[data-skin='hacker'] .seg button::before {
+  content: '( ) ';
+  white-space: pre;
+  color: var(--fg-3);
+}
+html[data-skin='hacker'] .seg button.on {
+  background: none;
+  box-shadow: none;
+  color: #00ff66;
+}
+html[data-skin='hacker'] .seg button.on::before {
+  content: '(*) ';
+  color: #00ff66;
+}
+html[data-skin='hacker'] .input,
+html[data-skin='hacker'] .select,
+html[data-skin='hacker'] .textarea {
+  background: #000;
+  border-color: rgba(0, 255, 102, 0.4);
+  caret-color: #00ff66;
+}
+
+/* ---------- conversation: a shell session ---------- */
+
+html[data-skin='hacker'] .composer {
+  background: #000;
+  border: 1px solid rgba(0, 255, 102, 0.45);
+  box-shadow: 0 0 18px rgba(0, 255, 102, 0.12);
+}
+html[data-skin='hacker'] .composer::before {
+  content: 'user@kiro:~$';
+  position: absolute;
+  top: 14px;
+  left: 14px;
+  color: #00ff66;
+  font: 700 var(--fs) / 1.5 var(--mono);
+  pointer-events: none;
+}
+html[data-skin='hacker'] .composer textarea {
+  padding-left: calc(14px + 13ch);
+  caret-color: #00ff66;
+}
+html[data-skin='hacker'] .msg-user {
+  justify-content: flex-start;
+}
+html[data-skin='hacker'] .msg-user .bubble {
+  max-width: 100%;
+  background: none;
+  border: none;
+  padding: 2px 0;
+  color: #ffffff;
+}
+html[data-skin='hacker'] .msg-user .bubble::before {
+  content: 'user@kiro:~$ ';
+  color: #00ff66;
+  font-weight: 700;
+}
+html[data-skin='hacker'] .msg-agent > .md::before {
+  content: '[kiro] ';
+  display: block;
+  color: var(--fg-3);
+  font-size: 12px;
+}
+html[data-skin='hacker'] .md h1::before {
+  content: '# ';
+  color: var(--fg-3);
+}
+html[data-skin='hacker'] .md h2::before {
+  content: '## ';
+  color: var(--fg-3);
+}
+html[data-skin='hacker'] .md h3::before {
+  content: '### ';
+  color: var(--fg-3);
+}
+html[data-skin='hacker'] .md li::marker {
+  content: '* ';
+  color: var(--fg-3);
+}
+html[data-skin='hacker'] .md pre {
+  background: #000;
+  border: 1px dashed rgba(0, 255, 102, 0.4);
+}
+html[data-skin='hacker'] .md table {
+  border: 0;
+}
+html[data-skin='hacker'] .md td,
+html[data-skin='hacker'] .md th {
+  border-style: dashed;
+}
+html[data-skin='hacker'] .md blockquote::before {
+  content: '> ';
+}
+/* A block cursor instead of the soft dot. */
+html[data-skin='hacker'] .md.streaming > :last-child::after {
+  width: 0.6em;
+  height: 1.1em;
+  box-shadow: 0 0 8px var(--accent);
+  animation: blink 1s steps(1) infinite;
+}
+
+/* ---------- welcome, popovers, dialogs ---------- */
+
+html[data-skin='hacker'] .logo {
+  background: #000;
+  box-shadow:
+    0 0 0 1px var(--accent),
+    0 0 18px rgba(0, 255, 102, 0.5);
+  color: var(--accent);
+}
+html[data-skin='hacker'] .logo svg {
+  display: none;
+}
+html[data-skin='hacker'] .logo::after {
+  content: '>_';
+  font: 700 22px/1 var(--mono);
+  animation: blink 1.2s steps(1) infinite;
+}
+html[data-skin='hacker'] .empty h1::before {
+  content: '$ ';
+  color: var(--fg-3);
+}
+html[data-skin='hacker'] .empty h1::after {
+  content: '_';
+  animation: blink 1s steps(1) infinite;
+}
+html[data-skin='hacker'] .starter {
+  background: #000;
+  border: 1px dashed rgba(0, 255, 102, 0.4);
+}
+html[data-skin='hacker'] .starter:hover {
+  border-style: solid;
+  box-shadow: 0 0 14px rgba(0, 255, 102, 0.25);
+}
+html[data-skin='hacker'] .starter b::before {
+  content: './';
+  color: var(--fg-3);
+}
+html[data-skin='hacker'] .popover,
+html[data-skin='hacker'] .modal,
+html[data-skin='hacker'] .toast,
+html[data-skin='hacker'] .panel {
+  background: #000;
+  border: 3px double rgba(0, 255, 102, 0.6);
+}
+html[data-skin='hacker'] .modal > div:first-child {
+  background: #00ff66;
+  color: #001a08;
+  text-shadow: none;
+}
+html[data-skin='hacker'] .modal > div:first-child::before {
+  content: '== ';
+}
+html[data-skin='hacker'] .modal > div:first-child::after {
+  content: ' ==';
+}
+
+html[data-skin='hacker'] ::-webkit-scrollbar-thumb {
+  background: repeating-linear-gradient(180deg, #00ff66 0 2px, transparent 2px 4px) content-box;
+}
+
+@keyframes blink {
+  50% {
+    opacity: 0;
+  }
+}
+@keyframes crt-flicker {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  41% {
+    opacity: 0.82;
+  }
+  42% {
+    opacity: 1;
+  }
+  77% {
+    opacity: 0.9;
+  }
+  78% {
+    opacity: 1;
+  }
+}
+@keyframes glitch-in {
+  0% {
+    opacity: 0;
+    transform: translateX(-6px) skewX(10deg);
+    filter: hue-rotate(60deg);
+  }
+  25% {
+    opacity: 0.9;
+    transform: translateX(4px) skewX(-6deg);
+  }
+  50% {
+    transform: translateX(-2px);
+    filter: none;
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes term-word {
+  from {
+    color: #ffffff;
+    text-shadow: 0 0 10px #00ff66;
+  }
+}
+
+
+/* ======================================================================
+   Block outlines. 9-slice SVG border-images.
+     cards, panels  a terminal window: chamfered corners, striped title bar
+     approval card  the same window in amber with a hazard-stripe title bar
+     code, tables,  a box with targeting brackets in the corners
+     menus
+     user message   a prompt line: bright bar at the left, dashed underline
+     buttons        [ ] brackets drawn as the outline; filled when on
+     send           a chamfered key, red while running
+   ====================================================================== */
+
+html[data-skin='hacker'] {
+  /* assets:begin */
+  --hk-win: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 150 150' width='150' height='150'%3E%3Cpath d='M6.5 0.5H143.5L149.5 6.5V143.5L143.5 149.5H6.5L0.5 143.5V6.5Z' fill='%23000a03' fill-opacity='.94' stroke='%2300ff66' stroke-opacity='.7' stroke-width='1'/%3E%3Crect x='8' y='4' width='134' height='1' fill='%2300ff66' fill-opacity='.32'/%3E%3Crect x='8' y='7' width='134' height='1' fill='%2300ff66' fill-opacity='.32'/%3E%3Crect x='8' y='10' width='134' height='1' fill='%2300ff66' fill-opacity='.32'/%3E%3Crect x='8' y='13' width='134' height='1' fill='%2300ff66' fill-opacity='.32'/%3E%3Crect x='1' y='16' width='148' height='1' fill='%2300ff66' fill-opacity='.55'/%3E%3Cpath d='M.5 6.5L6.5 .5' stroke='%2300ff66' stroke-width='1.6' stroke-linecap='square'/%3E%3Cpath d='M143.5 .5L149.5 6.5' stroke='%2300ff66' stroke-width='1.6' stroke-linecap='square'/%3E%3Cpath d='M.5 143.5L6.5 149.5' stroke='%2300ff66' stroke-width='1.6' stroke-linecap='square'/%3E%3Cpath d='M143.5 149.5L149.5 143.5' stroke='%2300ff66' stroke-width='1.6' stroke-linecap='square'/%3E%3Crect x='3' y='8' width='3' height='5' fill='%2300ff66'/%3E%3C/svg%3E");
+  --hk-alert: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 150 150' width='150' height='150'%3E%3Cpath d='M6.5 0.5H143.5L149.5 6.5V143.5L143.5 149.5H6.5L0.5 143.5V6.5Z' fill='%23000a03' fill-opacity='.94' stroke='%23ffd000' stroke-opacity='.7' stroke-width='1'/%3E%3Crect x='8' y='2' width='134' height='13' fill='%231a1400'/%3E%3Cpath d='M12 2H17L13 15H8Z' fill='%23ffd000' fill-opacity='.85'/%3E%3Cpath d='M22 2H27L23 15H18Z' fill='%23ffd000' fill-opacity='.85'/%3E%3Cpath d='M32 2H37L33 15H28Z' fill='%23ffd000' fill-opacity='.85'/%3E%3Cpath d='M42 2H47L43 15H38Z' fill='%23ffd000' fill-opacity='.85'/%3E%3Cpath d='M52 2H57L53 15H48Z' fill='%23ffd000' fill-opacity='.85'/%3E%3Cpath d='M62 2H67L63 15H58Z' fill='%23ffd000' fill-opacity='.85'/%3E%3Cpath d='M72 2H77L73 15H68Z' fill='%23ffd000' fill-opacity='.85'/%3E%3Cpath d='M82 2H87L83 15H78Z' fill='%23ffd000' fill-opacity='.85'/%3E%3Cpath d='M92 2H97L93 15H88Z' fill='%23ffd000' fill-opacity='.85'/%3E%3Cpath d='M102 2H107L103 15H98Z' fill='%23ffd000' fill-opacity='.85'/%3E%3Cpath d='M112 2H117L113 15H108Z' fill='%23ffd000' fill-opacity='.85'/%3E%3Cpath d='M122 2H127L123 15H118Z' fill='%23ffd000' fill-opacity='.85'/%3E%3Cpath d='M132 2H137L133 15H128Z' fill='%23ffd000' fill-opacity='.85'/%3E%3Crect x='1' y='16' width='148' height='1' fill='%23ffd000' fill-opacity='.55'/%3E%3Cpath d='M.5 6.5L6.5 .5' stroke='%23ffd000' stroke-width='1.6' stroke-linecap='square'/%3E%3Cpath d='M143.5 .5L149.5 6.5' stroke='%23ffd000' stroke-width='1.6' stroke-linecap='square'/%3E%3Cpath d='M.5 143.5L6.5 149.5' stroke='%23ffd000' stroke-width='1.6' stroke-linecap='square'/%3E%3Cpath d='M143.5 149.5L149.5 143.5' stroke='%23ffd000' stroke-width='1.6' stroke-linecap='square'/%3E%3Crect x='3' y='8' width='3' height='5' fill='%23ffd000'/%3E%3C/svg%3E");
+  --hk-box: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 150 150' width='150' height='150'%3E%3Cpath d='M4.5 0.5H145.5L149.5 4.5V145.5L145.5 149.5H4.5L0.5 145.5V4.5Z' fill='%23000a03' fill-opacity='.9' stroke='%2300ff66' stroke-opacity='.28' stroke-width='1'/%3E%3Cpath d='M1 13V5L5 1H13' fill='none' stroke='%2300ff66' stroke-width='1.6'/%3E%3Cpath d='M137 1H145L149 5V13' fill='none' stroke='%2300ff66' stroke-width='1.6'/%3E%3Cpath d='M1 137V145L5 149H13' fill='none' stroke='%2300ff66' stroke-width='1.6'/%3E%3Cpath d='M137 149H145L149 145V137' fill='none' stroke='%2300ff66' stroke-width='1.6'/%3E%3C/svg%3E");
+  --hk-box-solid: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 150 150' width='150' height='150'%3E%3Cpath d='M4.5 0.5H145.5L149.5 4.5V145.5L145.5 149.5H4.5L0.5 145.5V4.5Z' fill='%23000500' fill-opacity='1' stroke='%2300ff66' stroke-opacity='.28' stroke-width='1'/%3E%3Cpath d='M1 13V5L5 1H13' fill='none' stroke='%2300ff66' stroke-width='1.6'/%3E%3Cpath d='M137 1H145L149 5V13' fill='none' stroke='%2300ff66' stroke-width='1.6'/%3E%3Cpath d='M1 137V145L5 149H13' fill='none' stroke='%2300ff66' stroke-width='1.6'/%3E%3Cpath d='M137 149H145L149 145V137' fill='none' stroke='%2300ff66' stroke-width='1.6'/%3E%3C/svg%3E");
+  --hk-btn: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 30 20' width='30' height='20'%3E%3Cpath d='M4.5 1H1V19H4.5M25.5 1H29V19H25.5' fill='none' stroke='%232b9a52' stroke-width='1.6'/%3E%3C/svg%3E");
+  --hk-btn-hover: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 30 20' width='30' height='20'%3E%3Cpath d='M3 0H27L30 3V17L27 20H3L0 17V3Z' fill='%2300ff66'/%3E%3Cpath d='M4.5 1H1V19H4.5M25.5 1H29V19H25.5' fill='none' stroke='%23001a08' stroke-width='1.6'/%3E%3C/svg%3E");
+  --hk-btn-on: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 30 20' width='30' height='20'%3E%3Cpath d='M3 0H27L30 3V17L27 20H3L0 17V3Z' fill='%2300ff66'/%3E%3Cpath d='M4.5 1H1V19H4.5M25.5 1H29V19H25.5' fill='none' stroke='%23001a08' stroke-width='1.6'/%3E%3C/svg%3E");
+  --hk-key: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 28' width='40' height='28'%3E%3Cpath d='M5 0H35L40 5V23L35 28H5L0 23V5Z' fill='%2300ff66'/%3E%3Cpath d='M6.5 2.5H33.5L37.5 6.5V21.5L33.5 25.5H6.5L2.5 21.5V6.5Z' fill='none' stroke='%23001a08' stroke-opacity='.45' stroke-width='1'/%3E%3C/svg%3E");
+  --hk-key-stop: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 28' width='40' height='28'%3E%3Cpath d='M5 0H35L40 5V23L35 28H5L0 23V5Z' fill='%23ff3b5c'/%3E%3Cpath d='M6.5 2.5H33.5L37.5 6.5V21.5L33.5 25.5H6.5L2.5 21.5V6.5Z' fill='none' stroke='%232a0008' stroke-opacity='.45' stroke-width='1'/%3E%3C/svg%3E");
+  --hk-prompt: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 60' width='60' height='60'%3E%3Crect x='0' y='0' width='60' height='60' fill='%2300ff66' fill-opacity='.07'/%3E%3Crect x='0' y='0' width='2.5' height='60' fill='%2300ff66'/%3E%3Crect x='4' y='58.8' width='2' height='1.2' fill='%2300ff66' fill-opacity='.55'/%3E%3Crect x='8' y='58.8' width='2' height='1.2' fill='%2300ff66' fill-opacity='.55'/%3E%3Crect x='12' y='58.8' width='2' height='1.2' fill='%2300ff66' fill-opacity='.55'/%3E%3Crect x='16' y='58.8' width='2' height='1.2' fill='%2300ff66' fill-opacity='.55'/%3E%3Crect x='20' y='58.8' width='2' height='1.2' fill='%2300ff66' fill-opacity='.55'/%3E%3Crect x='24' y='58.8' width='2' height='1.2' fill='%2300ff66' fill-opacity='.55'/%3E%3Crect x='28' y='58.8' width='2' height='1.2' fill='%2300ff66' fill-opacity='.55'/%3E%3Crect x='32' y='58.8' width='2' height='1.2' fill='%2300ff66' fill-opacity='.55'/%3E%3Crect x='36' y='58.8' width='2' height='1.2' fill='%2300ff66' fill-opacity='.55'/%3E%3Crect x='40' y='58.8' width='2' height='1.2' fill='%2300ff66' fill-opacity='.55'/%3E%3Crect x='44' y='58.8' width='2' height='1.2' fill='%2300ff66' fill-opacity='.55'/%3E%3Crect x='48' y='58.8' width='2' height='1.2' fill='%2300ff66' fill-opacity='.55'/%3E%3Crect x='52' y='58.8' width='2' height='1.2' fill='%2300ff66' fill-opacity='.55'/%3E%3C/svg%3E");
+  /* assets:end */
+  --hk-drop: drop-shadow(0 0 6px rgba(0, 255, 102, 0.18));
+}
+
+html[data-skin='hacker'] .msg-user .bubble,
+html[data-skin='hacker'] .md pre,
+html[data-skin='hacker'] .md table,
+html[data-skin='hacker'] .tool,
+html[data-skin='hacker'] .plan,
+html[data-skin='hacker'] .composer,
+html[data-skin='hacker'] .popover,
+html[data-skin='hacker'] .modal,
+html[data-skin='hacker'] .toast,
+html[data-skin='hacker'] .panel,
+html[data-skin='hacker'] .starter,
+html[data-skin='hacker'] .starter:hover,
+html[data-skin='hacker'] .skin-card,
+html[data-skin='hacker'] .btn,
+html[data-skin='hacker'] .btn:hover,
+html[data-skin='hacker'] .btn.accent,
+html[data-skin='hacker'] .btn.accent:hover,
+html[data-skin='hacker'] .send,
+html[data-skin='hacker'] .send.stop {
+  box-shadow: none;
+  backdrop-filter: none;
+  background: none;
+  border-color: transparent;
+  border-style: solid;
+}
+
+/* Terminal windows. */
+html[data-skin='hacker'] :is(.tool, .plan, .starter, .skin-card, .panel, .modal, .composer) {
+  border-width: 17px 8px 8px;
+  border-image: var(--hk-win) 17 8 8 fill / 17px 8px 8px stretch;
+  filter: var(--hk-drop);
+}
+html[data-skin='hacker'] .tool {
+  overflow: visible;
+}
+html[data-skin='hacker'] .tool-body {
+  border-top: 1px dashed rgba(0, 255, 102, 0.3);
+}
+html[data-skin='hacker'] .panel {
+  padding: 0 6px;
+}
+html[data-skin='hacker'] .starter:hover {
+  filter: drop-shadow(0 0 10px rgba(0, 255, 102, 0.4));
+}
+html[data-skin='hacker'] .skin-card {
+  padding: 0 0 2px;
+}
+html[data-skin='hacker'] .skin-card.on {
+  filter: drop-shadow(0 0 1px #00ff66) drop-shadow(0 0 8px rgba(0, 255, 102, 0.5));
+}
+html[data-skin='hacker'] .composer:focus-within {
+  filter: drop-shadow(0 0 10px rgba(0, 255, 102, 0.35));
+}
+html[data-skin='hacker'] .composer::before {
+  top: 12px;
+}
+
+/* The approval card: amber, hazard stripes. */
+html[data-skin='hacker'] :is(.tool.waiting, .perm-standalone) {
+  border-width: 17px 8px 8px;
+  border-image: var(--hk-alert) 17 8 8 fill / 17px 8px 8px stretch;
+  filter: drop-shadow(0 0 10px rgba(255, 208, 0, 0.3));
+  --accent: #ffd000;
+}
+html[data-skin='hacker'] .perm {
+  background: none;
+  border-top: 1px dashed rgba(255, 208, 0, 0.5);
+}
+html[data-skin='hacker'] .perm .perm-q {
+  color: #ffd000;
+}
+html[data-skin='hacker'] .perm .perm-q::before {
+  content: '!! ';
+}
+
+/* Bracketed boxes: code, tables, menus. The image is wider than the border,
+   so the brackets sit in the padding. */
+html[data-skin='hacker'] .md pre {
+  border-width: 1px;
+  border-image: var(--hk-box) 16 fill / 16px stretch;
+}
+html[data-skin='hacker'] :is(.popover, .toast) {
+  border-width: 2px;
+  border-image: var(--hk-box-solid) 16 fill / 16px stretch;
+  filter: drop-shadow(0 0 14px rgba(0, 255, 102, 0.25)) drop-shadow(0 8px 20px rgba(0, 0, 0, 0.8));
+}
+html[data-skin='hacker'] .md table {
+  width: max-content;
+  max-width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  border-width: 4px;
+  border-image: var(--hk-box) 16 fill / 16px stretch;
+}
+html[data-skin='hacker'] .md th,
+html[data-skin='hacker'] .md td {
+  border: none;
+  border-bottom: 1px dashed rgba(0, 255, 102, 0.3);
+}
+html[data-skin='hacker'] .md td + td,
+html[data-skin='hacker'] .md th + th {
+  border-left: 1px dashed rgba(0, 255, 102, 0.3);
+}
+html[data-skin='hacker'] .md tr:last-child td {
+  border-bottom: none;
+}
+html[data-skin='hacker'] .md th {
+  background: none;
+  color: #00ff66;
+}
+
+/* The user's line. */
+html[data-skin='hacker'] .msg-user .bubble {
+  border-width: 0 0 1px 3px;
+  border-image: var(--hk-prompt) 4 fill / 0 0 1px 3px round;
+  padding: 4px 10px;
+}
+
+/* [ ] buttons. */
+html[data-skin='hacker'] .btn {
+  border-width: 1px 5px;
+  border-image: var(--hk-btn) 5 / 1px 5px stretch;
+  padding: 0 6px;
+}
+html[data-skin='hacker'] .btn::before,
+html[data-skin='hacker'] .btn::after {
+  content: none;
+}
+html[data-skin='hacker'] .btn:hover:not(:disabled),
+html[data-skin='hacker'] .btn.accent,
+html[data-skin='hacker'] .btn.primary {
+  border-image: var(--hk-btn-on) 5 fill / 1px 5px stretch;
+  color: #001a08;
+  text-shadow: none;
+}
+html[data-skin='hacker'] .btn.accent:hover:not(:disabled),
+html[data-skin='hacker'] .btn.primary:hover:not(:disabled) {
+  filter: drop-shadow(0 0 6px rgba(0, 255, 102, 0.6));
+}
+html[data-skin='hacker'] .btn.primary .kbd,
+html[data-skin='hacker'] .btn.accent .kbd {
+  color: #001a08;
+  border-color: rgba(0, 26, 8, 0.5);
+  background: none;
+}
+
+/* The send key. */
+html[data-skin='hacker'] .send {
+  border-width: 1px;
+  border-image: var(--hk-key) 6 fill / 6px stretch;
+  filter: drop-shadow(0 0 8px rgba(0, 255, 102, 0.5));
+}
+html[data-skin='hacker'] .send.stop {
+  border-image-source: var(--hk-key-stop);
+  filter: drop-shadow(0 0 8px rgba(255, 59, 92, 0.6));
+}
+html[data-skin='hacker'] .send:disabled {
+  filter: none;
+}

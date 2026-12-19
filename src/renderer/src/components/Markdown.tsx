@@ -5,6 +5,7 @@ import rehypeHighlight from 'rehype-highlight'
 import remarkGfm from 'remark-gfm'
 import { api } from '../lib/api'
 import { useT } from '../lib/i18n'
+import { rehypeFadeWords } from '../lib/smooth'
 
 function textOf(node: ReactNode): string {
   if (typeof node === 'string' || typeof node === 'number') return String(node)
@@ -62,10 +63,15 @@ const components: Components = {
   img: ({ src, alt }) => (typeof src === 'string' && src.startsWith('data:image/') ? <img src={src} alt={alt} /> : <span>[image: {alt || src}]</span>)
 }
 
-export const Markdown = memo(function Markdown({ text }: { text: string }) {
+const PLAIN: any[] = [[rehypeHighlight, { detect: true, ignoreMissing: true }]]
+// While streaming, skip language detection (it re-runs every frame) and fade in new words.
+const STREAMING: any[] = [[rehypeHighlight, { detect: false, ignoreMissing: true }], rehypeFadeWords]
+
+/** `streaming` fades in words as they mount and shows a soft caret at the end. */
+export const Markdown = memo(function Markdown({ text, streaming }: { text: string; streaming?: boolean }) {
   return (
-    <div className="md">
-      <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[[rehypeHighlight, { detect: true, ignoreMissing: true }]]} components={components}>
+    <div className={`md ${streaming ? 'streaming' : ''}`}>
+      <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={streaming ? STREAMING : PLAIN} components={components}>
         {text}
       </ReactMarkdown>
     </div>

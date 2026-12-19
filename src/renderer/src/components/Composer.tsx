@@ -20,7 +20,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { ApprovalPreset } from '../../../shared/ipc'
 import { api, basename } from '../lib/api'
-import { cancelTurn, caps, removeQueued, sendPrompt, setConfig, setMode } from '../lib/client'
+import { cancelTurn, caps, removeQueued, sendPrompt, setConfig, setMode, updateWorkspace } from '../lib/client'
 import { effortOption, flatOptions, modelOption, modeOption, paletteEntries, runSlash, type PaletteEntry } from '../lib/commands'
 import { describeBlock } from '../lib/session'
 import { set, toast, useStore } from '../lib/store'
@@ -429,7 +429,9 @@ export function Composer({ session }: { session: SessionState }) {
     else setMode(session.id, target)
   }
 
-  const preset = PRESETS.find((p) => p.value === (prefs?.approvalPreset || 'ask'))!
+  // A workspace override, set in project settings, wins over the global preset.
+  const wsPreset = prefs?.workspaces.find((w) => w.path === session.cwd)?.approvalPreset
+  const preset = PRESETS.find((p) => p.value === (wsPreset || prefs?.approvalPreset || 'ask'))!
   // The chip shows how tools are approved right now: kiro-cli's live
   // autopilot option when the session has one, otherwise the preset.
   const autopilot = otherOpts.find((o) => o.id === 'autopilot')
@@ -615,13 +617,17 @@ export function Composer({ session }: { session: SessionState }) {
                 <OptionRow key={o.id} session={session} option={o} />
               ))}
               <div className="menu-sep" />
-              <div className="opt-section">{t('Approval policy for new sessions')}</div>
+              <div className="opt-section">
+                {t('Approval policy for new sessions')}
+                {wsPreset && ` · ${t('this project')}`}
+              </div>
               {PRESETS.map((p) => (
                 <button
                   key={p.value}
                   className="menu-item"
                   onClick={async () => {
-                    set({ prefs: await api.prefs.set({ approvalPreset: p.value }) })
+                    if (wsPreset) await updateWorkspace(session.cwd, { approvalPreset: p.value })
+                    else set({ prefs: await api.prefs.set({ approvalPreset: p.value }) })
                     toast(t('{preset} applies to sessions you start or open from now on.', { preset: t(p.label) }))
                   }}
                 >
