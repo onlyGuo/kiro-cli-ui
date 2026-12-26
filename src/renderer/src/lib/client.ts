@@ -3,6 +3,8 @@
 
 import type { AcpEvent, ApprovalPreset, McpServerSpec, RpcError, WorkspacePref } from '../../../shared/ipc'
 import { api, basename, cli } from './api'
+import { employeeOfSession, openEmployee } from './employees'
+import { markSeen } from './smooth'
 import {
   addNotice,
   addTurnEnd,
@@ -11,10 +13,11 @@ import {
   attachPermission,
   newSession,
   pendingPermissions,
-  resolvePermission
+  resolvePermission,
+  steerText
 } from './session'
 import { get, openTerminal, patchConn, patchSession, set, toast, type ConnInfo, type SessionSummary } from './store'
-import type { ContentBlock, PendingPermission, SessionState } from './types'
+import type { ContentBlock, Item, PendingPermission, SessionState } from './types'
 import { t, tk } from './i18n'
 import { parseUsage } from './usage'
 
@@ -218,7 +221,29 @@ export async function newChat(cwd: string, firstPrompt?: ContentBlock[]): Promis
   return s.id
 }
 
+// History that session/load replays, held back until the load finishes so
+// the transcript renders once instead of once per replayed update.
+const replay = new Map<string, any[]>()
+
+/** Applies the held-back history in one store update and ends loading. */
+function finishLoad(sessionId: string, patch: (x: SessionState) => SessionState = (x) => x) {
+  const updates = replay.get(sessionId) || []
+  replay.delete(sessionId)
+  patchSession(sessionId, (x) => {
+    let next = x
+    for (const u of updates) next = applyUpdate(next, u)
+    next = patch({ ...next, loading: false })
+    // History is not new: no entrance animation for it.
+    markSeen(next.items.map((i) => i.id))
+    return next
+  })
+}
+
 export async function loadSession(cwd: string, sessionId: string, force = false) {
+  // A digital employee's session opens with the employee: kiro-cli leases a
+  // session to one process, so loading it here would block its next run.
+  const owner = employeeOfSession(sessionId)
+  if (owner) return openEmployee(owner.id)
   const existing = get().sessions[sessionId]
   const conn = existing && get().conns[existing.connId]
   if (existing && conn?.status === 'ready' && !force) {
@@ -236,17 +261,17 @@ export async function loadSession(cwd: string, sessionId: string, force = false)
   }
   const summary = get().lists[cwd]?.items.find((x) => x.sessionId === sessionId)
   const s = newSession(sessionId, connId, cwd, { loading: true, title: summary?.title })
+  replay.set(sessionId, [])
   set((st) => ({ sessions: { ...st.sessions, [sessionId]: s }, activeSessionId: sessionId, activeCwd: cwd, view: 'chat' }))
   try {
     const r = await request(connId, 'session/load', { sessionId, cwd, mcpServers: await sessionMcp(), ...kiroSessionMeta(connId) })
-    patchSession(sessionId, (x) => ({
+    finishLoad(sessionId, (x) => ({
       ...x,
-      loading: false,
       modes: r?.modes ?? x.modes,
       configOptions: r?.configOptions ?? x.configOptions
     }))
   } catch (e: any) {
-    patchSession(sessionId, (x) => addNotice({ ...x, loading: false }, 'error', t('Could not load session: {error}', { error: e.message })))
+    finishLoad(sessionId, (x) => addNotice(x, 'error', t('Could not load session: {error}', { error: e.message })))
   }
 }
 
@@ -353,26 +378,73 @@ export async function rewindSession(sessionId: string, cursorId: string) {
 // ---------------------------------------------------------------------------
 // Prompts
 
+/**
+ * Sends a message while a turn runs. Plain text goes to kiro-cli, which hands
+ * it to the agent at its next step; the turn carries on. Messages with images
+ * or files, or when kiro-cli refuses, wait in the local queue for the turn to end.
+ */
+async function steer(sessionId: string, blocks: ContentBlock[]) {
+  const s = get().sessions[sessionId]!
+  const text = steerText(blocks)
+  const queue = () => patchSession(sessionId, (x) => ({ ...x, queue: [...x.queue, { id: `q${Date.now()}`, blocks }] }))
+  if (!text || get().conns[s.connId]?.noSteer) {
+    if (!text) toast(t('Messages with images or files are sent after the current turn.'))
+    return queue()
+  }
+  let mine = ''
+  patchSession(sessionId, (x) => {
+    const n = addUser(x, blocks)
+    const it = n.items[n.items.length - 1] as Extract<Item, { kind: 'user' }>
+    mine = it.id
+    return replaceItem(n, it.id, { ...it, steer: { state: 'sending' } })
+  })
+  try {
+    const r = await request(s.connId, '_session/steer', { sessionId, message: text })
+    patchSession(sessionId, (x) => {
+      const it = x.items.find((i) => i.id === mine)
+      if (it?.kind !== 'user' || !it.steer) return x
+      const id = typeof r?.messageId === 'string' ? r.messageId : undefined
+      return it.steer.state === 'sending' ? replaceItem(x, mine, { ...it, steer: { id, state: 'queued' } }) : id && !it.steer.id ? replaceItem(x, mine, { ...it, steer: { ...it.steer, id } }) : x
+    })
+  } catch (e: any) {
+    // Older kiro-cli: no steering. Queue this and later messages instead.
+    if (e?.code === -32601) patchConn(s.connId, { noSteer: true })
+    patchSession(sessionId, (x) => ({ ...x, items: x.items.filter((i) => i.id !== mine) }))
+    queue()
+  }
+}
+
+function replaceItem(s: SessionState, id: string, item: Item): SessionState {
+  return { ...s, items: s.items.map((i) => (i.id === id ? item : i)) }
+}
+
+/**
+ * At the end of a turn, kiro-cli drops steered messages the agent never saw.
+ * Unless the user stopped the turn, send them as the next prompt.
+ */
+function takeUndelivered(sessionId: string, stopped: boolean): ContentBlock[] {
+  let blocks: ContentBlock[] = []
+  patchSession(sessionId, (x) => {
+    const left = x.items.filter((i): i is Extract<Item, { kind: 'user' }> => i.kind === 'user' && !!i.steer && (i.steer.state === 'sending' || i.steer.state === 'queued'))
+    if (!left.length) return x
+    if (stopped) return { ...x, items: x.items.map((i) => (left.includes(i as any) ? { ...(i as any), steer: { ...(i as any).steer, state: 'dropped' } } : i)) }
+    blocks = [{ type: 'text', text: left.map((i) => steerText(i.blocks)).join('\n\n') }]
+    // They show again as the next prompt.
+    return { ...x, items: x.items.filter((i) => !left.includes(i as any)) }
+  })
+  return blocks
+}
+
 export async function sendPrompt(sessionId: string, blocks: ContentBlock[]) {
   const s = get().sessions[sessionId]
   if (!s || !blocks.length) return
-  if (s.running) {
-    if (hasExt(s.connId, '_session/steer')) {
-      patchSession(sessionId, (x) => addUser(x, blocks))
-      try {
-        await request(s.connId, '_session/steer', { sessionId, prompt: blocks })
-        return
-      } catch {
-        // Fall through to the local queue.
-      }
-    }
-    patchSession(sessionId, (x) => ({ ...x, queue: [...x.queue, { id: `q${Date.now()}`, blocks }] }))
-    return
-  }
+  if (s.running) return steer(sessionId, blocks)
   const started = Date.now()
+  let stopReason: string | undefined
   patchSession(sessionId, (x) => ({ ...addUser(x, blocks), running: true, turnStartedAt: started, suggestions: [], lastTurn: undefined }))
   try {
     const r = await request(s.connId, 'session/prompt', { sessionId, prompt: blocks })
+    stopReason = r?.stopReason
     patchSession(sessionId, (x) => {
       let n = addTurnEnd({ ...x, running: false }, r?.stopReason, Date.now() - started)
       if (r?.stopReason === 'refusal') n = addNotice(n, 'warning', t('The model declined to respond to this request.'))
@@ -381,6 +453,7 @@ export async function sendPrompt(sessionId: string, blocks: ContentBlock[]) {
       return n
     })
   } catch (e: any) {
+    stopReason = 'error'
     patchSession(sessionId, (x) => addNotice({ ...x, running: false }, 'error', e.message, e.error?.data ? JSON.stringify(e.error.data, null, 2) : undefined))
     if (isAuthError(e)) patchConn(s.connId, { status: 'auth', error: e.message })
   }
@@ -388,6 +461,8 @@ export async function sendPrompt(sessionId: string, blocks: ContentBlock[]) {
   for (const p of pendingPermissions(get().sessions[sessionId]!)) respondPermission(p, null)
   // A finished turn consumes credits, so refresh the meter.
   void refreshUsage(s.cwd)
+  const carry = takeUndelivered(sessionId, stopReason === 'cancelled' || stopReason === 'error')
+  if (carry.length) patchSession(sessionId, (x) => ({ ...x, queue: [{ id: `q${Date.now()}`, blocks: carry }, ...x.queue] }))
   const after = get().sessions[sessionId]
   if (after && after.queue.length && !after.running) {
     const [head, ...rest] = after.queue
@@ -577,7 +652,9 @@ function onNotification(e: Extract<AcpEvent, { type: 'notification' }>) {
   const { connId, method, params } = e
   if (method === 'session/update') {
     const sid = params?.sessionId
-    if (sid && get().sessions[sid]) patchSession(sid, (x) => applyUpdate(x, params.update))
+    const held = sid && replay.get(sid)
+    if (held) held.push(params.update)
+    else if (sid && get().sessions[sid]) patchSession(sid, (x) => applyUpdate(x, params.update))
     if (params?.update?.sessionUpdate === 'session_info_update' && params.update.title) {
       const conn = get().conns[connId]
       if (conn)
@@ -623,6 +700,7 @@ export function startEventLoop() {
         patchConn(e.connId, { status: c?.status === 'auth' ? 'auth' : 'closed', error: `kiro-cli acp exited (${e.code ?? e.signal})` })
         for (const s of Object.values(get().sessions)) {
           if (s.connId !== e.connId) continue
+          if (replay.has(s.id)) finishLoad(s.id)
           patchSession(s.id, (x) =>
             x.running || x.loading ? addNotice({ ...x, running: false, loading: false }, 'error', t('The kiro-cli process exited during this turn.')) : x
           )

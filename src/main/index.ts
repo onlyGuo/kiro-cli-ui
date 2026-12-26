@@ -1,12 +1,15 @@
 import { app, BrowserWindow, desktopCapturer, dialog, ipcMain, Menu, nativeTheme, shell, systemPreferences, type MenuItemConstructorOptions } from 'electron'
-import { writeFileSync, existsSync } from 'node:fs'
+import { writeFileSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 import type { AcpEvent, ComputerStatus, ConnectOptions, McpServerSpec, MenuAction, Prefs, PtySpawnOptions, RpcError, RpcResult } from '../shared/ipc'
 import { AcpConnection } from './acp'
+import { extractText } from './extract'
 import { cliInfo, loadShellPath, runCli } from './cli'
+import { startEmployees, stopEmployees } from './employees'
 import { globalKiroDir, kiroTree, listWorkspaceFiles, readKiroFile, writeKiroFile, assertAllowed } from './files'
 import { getPrefs, setPrefs } from './prefs'
 import { killAllPty, killPty, resizePty, spawnPty, writePty } from './pty'
+import { devIcon, loadWindow, windowOptions } from './window'
 
 // Lets tests run against an isolated profile.
 if (process.env.SUPER_CLAUDE_USER_DATA) app.setPath('userData', process.env.SUPER_CLAUDE_USER_DATA)
@@ -14,51 +17,40 @@ if (process.env.SUPER_CLAUDE_USER_DATA) app.setPath('userData', process.env.SUPE
 let win: BrowserWindow | null = null
 const conns = new Map<string, AcpConnection>()
 
-// Packaged builds get their icon from the app bundle. This path is for dev runs.
-const iconPath = join(app.getAppPath(), 'resources', 'icon.png')
-const devIcon = existsSync(iconPath) ? iconPath : undefined
-
 function send(channel: string, payload: unknown) {
   if (win && !win.isDestroyed()) win.webContents.send(channel, payload)
 }
 
-function createWindow() {
+function createWindow(hash?: string) {
   const prefs = getPrefs()
   nativeTheme.themeSource = prefs.theme
-  win = new BrowserWindow({
+  const w = new BrowserWindow({
+    ...windowOptions(),
     width: 1320,
     height: 860,
     minWidth: 880,
     minHeight: 560,
-    show: false,
-    title: 'Super Claude',
-    icon: devIcon,
-    backgroundColor: nativeTheme.shouldUseDarkColors ? '#111113' : '#ffffff',
-    titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
-    trafficLightPosition: { x: 16, y: 16 },
-    webPreferences: {
-      preload: join(import.meta.dirname, '../preload/index.cjs'),
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: true,
-      spellcheck: false
-    }
+    trafficLightPosition: { x: 16, y: 16 }
   })
-  win.once('ready-to-show', () => win?.show())
-
-  // The renderer is local code only: never navigate it or open child windows.
-  win.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:\/\//.test(url)) shell.openExternal(url)
-    return { action: 'deny' }
-  })
-  win.webContents.on('will-navigate', (e, url) => {
-    if (url !== win?.webContents.getURL()) e.preventDefault()
-  })
+  win = w
   // A reload drops renderer state, so drop the agent processes it owned.
-  win.webContents.on('did-start-loading', () => closeAll())
+  w.webContents.on('did-start-loading', () => closeAll())
+  // So does closing it, even while employee windows stay open.
+  w.on('closed', () => {
+    if (win !== w) return
+    win = null
+    closeAll()
+  })
+  loadWindow(w, hash)
+}
 
-  if (process.env.ELECTRON_RENDERER_URL) win.loadURL(process.env.ELECTRON_RENDERER_URL)
-  else win.loadFile(join(import.meta.dirname, '../renderer/index.html'))
+/** Brings up the main window on one digital employee. */
+function showInMain(id: string) {
+  if (!win || win.isDestroyed()) return createWindow(`show=${id}`)
+  if (win.isMinimized()) win.restore()
+  win.show()
+  win.focus()
+  send('employee:show', id)
 }
 
 function closeAll() {
@@ -196,6 +188,20 @@ function rpcErr(e: unknown): RpcError {
   return { code: -32603, message: e instanceof Error ? e.message : String(e) }
 }
 
+/** The built-in computer use MCP server (macOS). */
+function computerServer(): McpServerSpec | null {
+  if (process.platform !== 'darwin') return null
+  return {
+    name: 'computer',
+    command: process.execPath,
+    args: [join(import.meta.dirname, 'computer-mcp.js')],
+    env: [
+      { name: 'ELECTRON_RUN_AS_NODE', value: '1' },
+      { name: 'SUPER_CLAUDE_COMPUTER_MCP', value: '1' }
+    ]
+  }
+}
+
 function registerIpc() {
   // ---- ACP transport -------------------------------------------------------
   ipcMain.handle('acp:connect', (_e, opts: ConnectOptions) => {
@@ -273,6 +279,15 @@ function registerIpc() {
       return { ok: false, error: rpcErr(e) }
     }
   })
+  // Text of an Office file the user attached; the path comes from a drop or a picker.
+  ipcMain.handle('fs:extractText', async (_e, p: string): Promise<RpcResult<{ text: string; truncated: boolean } | null>> => {
+    try {
+      if (typeof p !== 'string' || !isAbsolute(p)) throw new Error('Expected an absolute path')
+      return { ok: true, result: await extractText(p) }
+    } catch (e) {
+      return { ok: false, error: rpcErr(e) }
+    }
+  })
   ipcMain.handle('fs:workspaceFiles', (_e, cwd: string) => listWorkspaceFiles(cwd))
   ipcMain.handle('fs:globalDir', () => globalKiroDir())
 
@@ -295,18 +310,7 @@ function registerIpc() {
     if (typeof url === 'string' && /^https?:\/\//i.test(url)) return shell.openExternal(url)
   })
   // ---- Computer use ---------------------------------------------------------
-  ipcMain.handle('computer:server', (): McpServerSpec | null => {
-    if (process.platform !== 'darwin') return null
-    return {
-      name: 'computer',
-      command: process.execPath,
-      args: [join(import.meta.dirname, 'computer-mcp.js')],
-      env: [
-        { name: 'ELECTRON_RUN_AS_NODE', value: '1' },
-        { name: 'SUPER_CLAUDE_COMPUTER_MCP', value: '1' }
-      ]
-    }
-  })
+  ipcMain.handle('computer:server', computerServer)
   ipcMain.handle('computer:status', (): ComputerStatus => {
     if (process.platform !== 'darwin') return { supported: false, accessibility: false, screen: 'unknown' }
     return {
@@ -329,13 +333,6 @@ function registerIpc() {
     if (systemPreferences.getMediaAccessStatus('screen') !== 'granted') {
       await shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture')
     }
-  })
-  // Native blur behind the page, for glass skins. macOS only.
-  ipcMain.handle('window:vibrancy', (_e, on: boolean) => {
-    if (!win || process.platform !== 'darwin') return false
-    win.setVibrancy(on ? 'under-window' : null)
-    win.setBackgroundColor(on ? '#00000000' : nativeTheme.shouldUseDarkColors ? '#111113' : '#ffffff')
-    return on
   })
   ipcMain.handle('shell:reveal', (_e, p: string) => {
     // Reveal only; never open, since paths may come from agent output.
@@ -361,19 +358,29 @@ function registerIpc() {
 }
 
 app.whenReady().then(async () => {
+  // The first instance of a profile runs its digital employees. Asked only once
+  // ready: refused before that, Electron (45, macOS) never becomes ready.
+  const primary = app.requestSingleInstanceLock()
   await loadShellPath()
   registerIpc()
+  startEmployees({ computerServer, language: menuLang, showInMain }, primary)
   buildMenu()
   if (process.platform === 'darwin' && devIcon) app.dock?.setIcon(devIcon)
   createWindow()
   app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow()
+    // Employee windows may be open without the main one.
+    if (!win || win.isDestroyed()) createWindow()
+    else if (win.isMinimized()) win.restore()
   })
 })
 
 app.on('window-all-closed', () => {
   closeAll()
+  // Elsewhere closing every window quits, which also stops the employees.
   if (process.platform !== 'darwin') app.quit()
 })
 
-app.on('before-quit', () => closeAll())
+app.on('before-quit', () => {
+  closeAll()
+  stopEmployees()
+})

@@ -145,12 +145,24 @@ test('full ACP turn against the mock kiro-cli', async () => {
     }
   })
 
-  const init = await request('initialize', { protocolVersion: 1, clientCapabilities: {} })
-  assert.ok(init.result.agentCapabilities._meta.kiro.extensionMethods.includes('_session/steer'))
+  try {
+  await request('initialize', { protocolVersion: 1, clientCapabilities: {} })
   const created = await request('session/new', { cwd: '/tmp/ws', mcpServers: [] })
   state = { ...state, id: created.result.sessionId, configOptions: created.result.configOptions }
-  const r = await request('session/prompt', { sessionId: state.id, prompt: [{ type: 'text', text: 'greet better' }] })
+  const turn = request('session/prompt', { sessionId: state.id, prompt: [{ type: 'text', text: 'greet better' }] })
+  // A message sent mid-turn: kiro-cli takes plain text and hands it over at the next step.
+  const bad = await request('_session/steer', { sessionId: state.id, prompt: [{ type: 'text', text: 'x' }] })
+  assert.match(bad.error.data.details, /missing or empty message/)
+  state = addUser(state, [{ type: 'text', text: 'and be brief' }])
+  state = { ...state, items: state.items.map((i, n) => (n === state.items.length - 1 ? { ...(i as any), steer: { state: 'sending' } } : i)) }
+  const steered = await request('_session/steer', { sessionId: state.id, message: 'and be brief' })
+  assert.equal(steered.result.queued, true)
+  const r = await turn
   assert.equal(r.result.stopReason, 'end_turn')
+  const mine = state.items.find((i) => i.kind === 'user' && (i as any).steer) as any
+  assert.equal(mine.steer.state, 'delivered')
+  assert.equal(mine.steer.id, steered.result.messageId)
+  assert.ok(state.items.some((i) => i.kind === 'agent' && /You added: _and be brief_/.test((i as any).text)))
   assert.equal(permissionsSeen, 1)
   const tools = state.items.filter((i) => i.kind === 'tool') as any[]
   assert.equal(tools.length, 3)
@@ -158,5 +170,7 @@ test('full ACP turn against the mock kiro-cli', async () => {
   assert.ok(state.items.some((i) => i.kind === 'agent' && /Done/.test((i as any).text)))
   assert.ok(state.plan!.every((p) => p.status === 'completed'))
   assert.equal(state.title, 'greet better')
-  proc.stdin.end()
+  } finally {
+    proc.kill()
+  }
 })

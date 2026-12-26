@@ -1,6 +1,6 @@
 // Smooths streamed text. Agents send text in bursts; showing each burst as
-// it lands makes the output jump. These helpers reveal text at a steady,
-// adaptive pace and fade in the words that just appeared.
+// it lands makes the output jump. useSmoothText reveals the received text
+// character by character at a steady pace that adapts to the backlog.
 
 import { useEffect, useRef, useState } from 'react'
 
@@ -9,10 +9,11 @@ import { useEffect, useRef, useState } from 'react'
 const shownById = new Map<string, number>()
 
 /** Seconds to catch up with whatever has arrived but is not shown yet. */
-const CATCH_UP_LIVE = 0.35
-const CATCH_UP_DONE = 0.18
-const MIN_RATE = 30 // chars per second
-const FRAME_MS = 33 // ~30 fps is smooth enough and keeps markdown parsing cheap
+const CATCH_UP_LIVE = 0.6
+const CATCH_UP_DONE = 0.25
+const MIN_RATE = 40 // chars per second
+/** How quickly the speed follows the backlog, per second. Higher is jumpier. */
+const RATE_FOLLOW = 5
 
 function reducedMotion(): boolean {
   return typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -20,9 +21,9 @@ function reducedMotion(): boolean {
 
 /**
  * Returns the part of `text` to show now. While `live`, the shown part trails
- * the received text and moves forward smoothly. Text that was already
- * complete when first rendered shows at once. `active` is true while the
- * reveal is still moving, so callers can turn per-word effects on and off.
+ * the received text and moves forward a few characters per frame. Text that
+ * was already complete when first rendered shows at once. `active` is true
+ * while the reveal is still moving.
  */
 export function useSmoothText(id: string, text: string, live: boolean): { text: string; active: boolean } {
   const known = shownById.get(id)
@@ -47,28 +48,28 @@ export function useSmoothText(id: string, text: string, live: boolean): { text: 
     let raf = 0
     let last = performance.now()
     let acc = 0
+    let rate = MIN_RATE
     const step = (now: number) => {
       raf = requestAnimationFrame(step)
-      // rAF pauses in hidden windows; throttle to FRAME_MS while visible.
-      if (now - last < FRAME_MS) return
       const dt = Math.min(0.1, (now - last) / 1000)
       last = now
       const full = target.current
       if (pos.current >= full.length) return
       const backlog = full.length - pos.current
-      const rate = Math.max(MIN_RATE, backlog / (liveRef.current ? CATCH_UP_LIVE : CATCH_UP_DONE))
+      const want = Math.max(MIN_RATE, backlog / (liveRef.current ? CATCH_UP_LIVE : CATCH_UP_DONE))
+      // Ease the speed toward the target so a burst does not cause a lurch.
+      rate += (want - rate) * Math.min(1, dt * RATE_FOLLOW)
       acc += rate * dt
       const n = Math.floor(acc)
-      if (n > 0) {
-        acc -= n
-        let next = Math.min(full.length, pos.current + n)
-        // Never split a surrogate pair.
-        const c = full.charCodeAt(next - 1)
-        if (c >= 0xd800 && c <= 0xdbff && next < full.length) next++
-        pos.current = next
-        shownById.set(id, next)
-        setShown(next)
-      }
+      if (n <= 0) return
+      acc -= n
+      let next = Math.min(full.length, pos.current + n)
+      // Never split a surrogate pair.
+      const c = full.charCodeAt(next - 1)
+      if (c >= 0xd800 && c <= 0xdbff && next < full.length) next++
+      pos.current = next
+      shownById.set(id, next)
+      setShown(next)
     }
     raf = requestAnimationFrame(step)
     return () => cancelAnimationFrame(raf)
@@ -78,42 +79,46 @@ export function useSmoothText(id: string, text: string, live: boolean): { text: 
   return { text: out, active: live || shown < text.length }
 }
 
-// Words, single CJK characters and whitespace runs.
-const TOKEN = /\s+|[\u2e80-\u9fff\uf900-\ufaff\uff00-\uffef\u3000-\u303f]|[^\s\u2e80-\u9fff\uf900-\ufaff\uff00-\uffef\u3000-\u303f]+/g
-
-/** Splits text into tokens for per-word fade-in. Whitespace stays plain. */
-export function fadeTokens(text: string): { t: string; space: boolean }[] {
-  return (text.match(TOKEN) || []).map((t) => ({ t, space: /^\s/.test(t) }))
-}
-
-const SKIP = new Set(['pre', 'code', 'svg', 'math'])
-
 /**
- * Rehype plugin: wraps each word of prose in `<span class="fw">` so newly
- * mounted words fade in. Code is left alone; its highlighting re-renders
- * often and would flicker.
+ * Splits markdown into top-level blocks at blank lines, outside code fences,
+ * where the next line starts a new block (not indented). Joined, the blocks
+ * are the input. While text streams, finished blocks then keep their parse
+ * and only the last one is parsed again on each frame.
  */
-export function rehypeFadeWords() {
-  const walk = (node: any) => {
-    if (!node.children) return
-    const out: any[] = []
-    for (const child of node.children) {
-      if (child.type === 'text') {
-        for (const { t, space } of fadeTokens(child.value)) {
-          out.push(space ? { type: 'text', value: t } : { type: 'element', tagName: 'span', properties: { className: ['fw'] }, children: [{ type: 'text', value: t }] })
-        }
-      } else {
-        if (child.type === 'element' && !SKIP.has(child.tagName)) walk(child)
-        out.push(child)
+export function splitBlocks(text: string): string[] {
+  const out: string[] = []
+  let start = 0
+  let fence: string | null = null
+  let blank = false
+  let i = 0
+  while (i < text.length) {
+    let j = text.indexOf('\n', i)
+    if (j < 0) j = text.length
+    const line = text.slice(i, j)
+    const m = /^ {0,3}(`{3,}|~{3,})/.exec(line)
+    if (fence) {
+      if (m && m[1][0] === fence[0] && m[1].length >= fence.length) fence = null
+    } else {
+      if (blank && line.trim() && !/^\s/.test(line) && i > start) {
+        out.push(text.slice(start, i))
+        start = i
       }
+      if (m) fence = m[1]
+      blank = !line.trim()
     }
-    node.children = out
+    i = j + 1
   }
-  return (tree: any) => walk(tree)
+  out.push(text.slice(start))
+  return out
 }
 
 // Items already shown once; only new ones get the entrance animation.
 const seen = new Set<string>()
+
+/** Marks items as already shown, e.g. history loaded with a session. */
+export function markSeen(ids: Iterable<string>) {
+  for (const id of ids) seen.add(id)
+}
 
 /** True on the first mount of `id` in this window's lifetime. */
 export function useFirstSeen(id: string): boolean {

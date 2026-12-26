@@ -7,12 +7,10 @@ import { api, cli } from '../../lib/api'
 import { openTerminal, set, toast, useStore } from '../../lib/store'
 import { Loading, ReloadBtn, Section, parseJson, runAction, useAsync } from './common'
 import { useT } from '../../lib/i18n'
-import { SKINS } from '../../lib/skins'
 
 async function savePrefs(patch: Partial<Prefs>) {
   set({ prefs: await api.prefs.set(patch) })
 }
-
 
 function ComputerUse() {
   const t = useT()
@@ -144,36 +142,16 @@ export function GeneralTab() {
       <ComputerUse />
       <h3>{t('Appearance')}</h3>
       <div className="panel">
-        <div className="field" style={{ display: 'block' }}>
-          <div className="field-label">{t('Skin')}</div>
-          <div className="field-desc">{t('A complete look with its own colours, background, border and motion. Skins keep their own light or dark tone.')}</div>
-          <div className="skin-grid">
-            {SKINS.map((s) => (
-              <button key={s.id} className={`skin-card ${prefs.skin === s.id ? 'on' : ''}`} onClick={() => savePrefs({ skin: s.id })}>
-                <span className="skin-swatch" style={{ background: s.preview }} />
-                <span className="skin-name">{t(s.name)}</span>
-                <span className="skin-desc">{t(s.desc)}</span>
-              </button>
-            ))}
-          </div>
-        </div>
-        {prefs.skin !== 'none' && (
-          <Field label={t('Animate skin background')} desc={t('Falling leaves, petals, rain and code rain. Turn off to save battery.')}>
-            <Switch on={prefs.skinMotion} onChange={(v) => savePrefs({ skinMotion: v })} />
-          </Field>
-        )}
-        <Field label={t('Theme')} desc={prefs.skin !== 'none' ? t('The current skin sets its own tone. Choose “No skin” to use this.') : undefined}>
-          <div style={prefs.skin !== 'none' ? { opacity: 0.45, pointerEvents: 'none' } : undefined}>
-            <Seg
-              value={prefs.theme}
-              onChange={(v) => savePrefs({ theme: v })}
-              options={[
-                { value: 'system', label: t('System') },
-                { value: 'light', label: t('Light') },
-                { value: 'dark', label: t('Dark') }
-              ]}
-            />
-          </div>
+        <Field label={t('Theme')}>
+          <Seg
+            value={prefs.theme}
+            onChange={(v) => savePrefs({ theme: v })}
+            options={[
+              { value: 'system', label: t('System') },
+              { value: 'light', label: t('Light') },
+              { value: 'dark', label: t('Dark') }
+            ]}
+          />
         </Field>
         <Field label={t('Font size')}>
           <Seg

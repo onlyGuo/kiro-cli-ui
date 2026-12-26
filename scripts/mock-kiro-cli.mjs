@@ -3,18 +3,22 @@
 // account. It speaks the CLI V3 ACP dialect over stdio (`acp`) and fakes the
 // plain subcommands the GUI calls. Run the app against it with:
 //   npm run dev:mock
-// Set MOCK_SIGNED_OUT=1 to exercise the sign-in flow.
+// Set MOCK_SIGNED_OUT=1 to exercise the sign-in flow, MOCK_PROMPT_LOG=<file>
+// to record each prompt it receives as a JSON line. Sessions opened with the
+// app's 'digital-employee' MCP server play a digital employee (see below);
+// with MOCK_MCP_SIGNIN=1 they report an MCP server that needs a sign-in.
 
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { spawn } from 'node:child_process'
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { createInterface } from 'node:readline'
 
 const args = process.argv.slice(2)
 const STORE = join(tmpdir(), 'super-claude-mock')
-mkdirSync(STORE, { recursive: true })
+const SESSIONS_DIR = join(STORE, 'sessions')
+mkdirSync(SESSIONS_DIR, { recursive: true })
 const SETTINGS_FILE = join(STORE, 'settings.json')
-const SESSIONS_FILE = join(STORE, 'sessions.json')
 
 const readJson = (f, d) => {
   try {
@@ -113,11 +117,81 @@ function plain() {
 }
 
 // ---------------------------------------------------------------------------
+// MCP client, to call a session's tools the way kiro-cli does
+
+async function mcpClient(server) {
+  const env = { ...process.env, ...Object.fromEntries((server.env || []).map((e) => [e.name, e.value])) }
+  const child = spawn(server.command, server.args || [], { env, stdio: ['pipe', 'pipe', 'inherit'] })
+  const pending = new Map()
+  let next = 1
+  const fail = () => {
+    for (const resolve of pending.values()) resolve({ error: { message: 'MCP server exited' } })
+    pending.clear()
+  }
+  child.on('error', fail)
+  child.on('exit', fail)
+  child.stdin.on('error', () => {})
+  createInterface({ input: child.stdout }).on('line', (line) => {
+    const m = JSON.parse(line)
+    pending.get(m.id)?.(m)
+    pending.delete(m.id)
+  })
+  const write = (m) => child.stdin.write(JSON.stringify({ jsonrpc: '2.0', ...m }) + '\n')
+  const request = (method, params) =>
+    new Promise((resolve) => {
+      const id = next++
+      pending.set(id, resolve)
+      write({ id, method, params })
+    })
+  await request('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'mock-kiro-cli', version: '1' } })
+  write({ method: 'notifications/initialized' })
+  return {
+    tools: async () => ((await request('tools/list', {})).result?.tools || []).map((t) => t.name),
+    call: async (name, args) => {
+      const r = await request('tools/call', { name, arguments: args })
+      return r.error || r.result?.isError ? { ok: false, text: r.error?.message || r.result.content?.[0]?.text } : { ok: true }
+    },
+    close: () => child.stdin.end()
+  }
+}
+
+const PERMISSION_OPTIONS = [
+  { optionId: 'accept', name: 'Allow', kind: 'allow_once' },
+  { optionId: 'always-accept', name: 'Always allow', kind: 'allow_always' },
+  { optionId: 'reject', name: 'Deny', kind: 'reject_once' }
+]
+
+// ---------------------------------------------------------------------------
 // ACP server
 
 function acp() {
-  const sessions = readJson(SESSIONS_FILE, {})
-  const save = () => writeFileSync(SESSIONS_FILE, JSON.stringify(sessions))
+  // One file per session, so that several mock processes (a chat tab, the two
+  // sessions of a digital employee) do not overwrite each other's sessions.
+  const sessions = {}
+  const sessionFile = (id) => join(SESSIONS_DIR, `${id}.json`)
+  // Another process may have changed the session since this one last read it.
+  // A session with a turn running here is newer in memory than on disk.
+  const reload = (id) => {
+    if (running.has(id)) return sessions[id]
+    const s = /^[\w-]+$/.test(id || '') ? readJson(sessionFile(id), undefined) : undefined
+    if (s) sessions[id] = s
+    else delete sessions[id]
+    return s
+  }
+  const session = (id) => sessions[id] || reload(id)
+  const save = (id) => {
+    if (!sessions[id]) return
+    const tmp = `${sessionFile(id)}.${process.pid}.tmp`
+    writeFileSync(tmp, JSON.stringify(sessions[id]))
+    renameSync(tmp, sessionFile(id))
+  }
+  // mcpServers each session was opened with in this process.
+  const mcpServers = new Map()
+  // What the client declared in initialize; like kiro-cli, some requests are
+  // only sent to clients that say they handle them.
+  let clientKiro = {}
+  // Steered messages not yet handed to the agent, per session.
+  const steers = new Map()
   let nextId = 1
   const waiting = new Map()
   const running = new Map()
@@ -199,11 +273,13 @@ function acp() {
         { name: 'pr-review', description: 'Skill: review pull requests' }
       ]
     })
+    // Digital employee sessions report the unauthorized server only when asked.
+    const signedOut = !mcpServers.get(id)?.some((x) => x.name === 'digital-employee') || process.env.MOCK_MCP_SIGNIN
     notify('_kiro/mcp/status', {
       sessionId: id,
       servers: [
         { name: 'github', status: 'connected', tools: ['search', 'create_issue', 'get_pr'] },
-        { name: 'linear', status: 'failed', failedAuthorization: true, error: 'Authorization required' }
+        ...(signedOut ? [{ name: 'linear', status: 'failed', failedAuthorization: true, error: 'Authorization required' }] : [])
       ]
     })
     notify('_kiro/tools/didChange', {
@@ -226,7 +302,7 @@ function acp() {
   }
 
   async function turn(id, prompt, signal) {
-    const s = sessions[id]
+    const s = session(id)
     const userText = prompt.filter((b) => b.type === 'text').map((b) => b.text).join('\n')
     const userMsgId = `m${Date.now()}`
     update(id, { sessionUpdate: 'cursor_update', cursorId: `cur-${userMsgId}`, anchor: { type: 'user_message', messageId: userMsgId, position: 'before' } })
@@ -235,8 +311,15 @@ function acp() {
       s.title = userText.slice(0, 48) || 'New chat'
       update(id, { sessionUpdate: 'session_info_update', title: s.title, updatedAt: new Date().toISOString() })
     }
+    const heard = []
     const check = () => {
       if (signal.cancelled) throw new Error('cancelled')
+      // Steered messages reach the agent between steps.
+      for (const m of steers.get(id) || []) {
+        update(id, { sessionUpdate: 'session_info_update', _meta: { kiro: { kind: 'steering_injected', messageId: m.messageId, content: m.content } } })
+        heard.push(m)
+      }
+      steers.delete(id)
     }
     await text(id, 'The user wants help. I will read the project files, then propose a small edit.', 'agent_thought_chunk')
     check()
@@ -316,8 +399,10 @@ function acp() {
     const answer = allowed
       ? `Done. I updated **\`hello()\`** to use a template literal and added a return type.\n\n\`\`\`ts\nexport function hello(name: string): string {\n  return \`Hello, \${name}!\`\n}\n\`\`\`\n\n| Step | Result |\n| --- | --- |\n| Edit | applied |\n| Tests | 1 passed |\n\nYou said: _${userText.replace(/[_*`]/g, '')}_`
       : 'Understood, I left `src/hello.ts` unchanged. Tell me if you want a different approach.'
-    await text(id, answer, 'agent_message_chunk', answerId)
-    s.history.push({ role: 'agent', text: answer, messageId: answerId })
+    check()
+    const extra = heard.map((m) => `\n\nYou added: _${m.content.replace(/[_*`]/g, '')}_\n\n[STEERING ${m.messageId}: Answered the added message.]`).join('')
+    await text(id, answer + extra, 'agent_message_chunk', answerId)
+    s.history.push({ role: 'agent', text: answer + extra, messageId: answerId })
     s.ctx = Math.min(97, s.ctx + 7.5)
     update(id, { sessionUpdate: 'session_info_update', _meta: { kiro: { kind: 'context_usage', usagePercentage: s.ctx } } })
     update(id, {
@@ -326,47 +411,221 @@ function acp() {
     })
     update(id, { sessionUpdate: 'prompt_suggestions_update', suggestions: [{ prompt: [{ type: 'text', text: 'Add a test for an empty name' }] }] })
     s.updatedAt = new Date().toISOString()
-    save()
+    save(id)
+  }
+
+  // ---- Digital employee ------------------------------------------------------
+  // The front session is told apart from the worker by the role in the env of
+  // its MCP server. Test goals steer the worker: SLOW runs three 700ms steps,
+  // WRITE_REPORT writes inbox/report.md, ASK_USER asks until it gets an answer,
+  // NO_FINISH leaves a one-time task unfinished, ARCHIVE moves inbox files away,
+  // SIGNIN asks to open a sign-in page if the client declared it can, CUT_OFF
+  // hits the request limit until told so, ALWAYS_CUT_OFF the token limit every
+  // time, ANNOTATE edits the inbox files it was woken for. A continuous worker
+  // finishes once the file named by an end condition "<path> exists" is there.
+
+  /** The stop reason of a worker turn that hits one of kiro-cli's limits. */
+  const limitHit = (said) =>
+    said.includes('ALWAYS_CUT_OFF') ? 'max_tokens' : said.includes('CUT_OFF') && !said.startsWith('Your last turn hit') ? 'max_turn_requests' : undefined
+
+  async function employeeTurn(id, prompt, server, signal) {
+    const s = session(id)
+    const role = server.env?.find((e) => e.name === 'SUPER_CLAUDE_EMPLOYEE_ROLE')?.value
+    const said = prompt.filter((b) => b.type === 'text').map((b) => b.text).join('\n')
+    s.history.push({ role: 'user', text: said, messageId: `m${Date.now()}` })
+    const heard = []
+    // Cancel and steered messages take effect between steps.
+    const check = () => {
+      if (signal.cancelled) throw new Error('cancelled')
+      for (const m of steers.get(id) || []) {
+        update(id, { sessionUpdate: 'session_info_update', _meta: { kiro: { kind: 'steering_injected', messageId: m.messageId, content: m.content } } })
+        heard.push(m.content)
+      }
+      steers.delete(id)
+    }
+    const client = await mcpClient(server)
+    try {
+      const reply = role === 'worker' ? await employeeWorker(id, said, client, check, heard) : await employeeFront(id, said, client)
+      const answerId = `a${Date.now()}`
+      await text(id, reply, 'agent_message_chunk', answerId)
+      s.history.push({ role: 'agent', text: reply, messageId: answerId })
+    } finally {
+      client.close()
+      update(id, {
+        sessionUpdate: 'session_info_update',
+        _meta: { kiro: { kind: 'turn_completion', status: signal.cancelled ? 'cancelled' : 'completed', elapsedMs: 100, promptTurnSummaries: [{ unit: 'credit', unitPlural: 'credits', usage: 0.42, credits: 0.42 }] } }
+      })
+      s.updatedAt = new Date().toISOString()
+      save(id)
+    }
+    return (role === 'worker' && limitHit(said)) || 'end_turn'
+  }
+
+  async function employeeFront(id, said, client) {
+    const s = session(id)
+    const task = /\[Task\]\n([\s\S]*?)\n\n\[Workspace\]/.exec(said)?.[1]
+    if (task) s.task = task
+    const at = said.lastIndexOf('[User message]\n')
+    const msg = (at >= 0 ? said.slice(at + '[User message]\n'.length) : task || '').trim()
+    const hasCard = /^Task card: (?!none)/m.test(said)
+    const title = (s.task || msg).split('\n')[0].slice(0, 60)
+    // Like kiro-cli under a read-only preset, ask before calling an MCP tool.
+    const tool = async (name, args, done) => {
+      const toolCallId = `tc-${Date.now()}-m`
+      update(id, { sessionUpdate: 'tool_call', toolCallId, title: `@digital-employee/${name}`, kind: 'other', status: 'pending' })
+      const res = await ask('session/request_permission', {
+        sessionId: id,
+        toolCall: { toolCallId, title: `@digital-employee/${name}`, status: 'pending' },
+        options: PERMISSION_OPTIONS,
+        _meta: { kiro: { consent: { capability: 'mcp', resource: `digital-employee/${name}`, persistableConsent: true }, mcpTool: { identity: { serverName: 'digital-employee', toolName: name } } } }
+      })
+      const allowed = res?.outcome?.outcome === 'selected' && res.outcome.optionId === 'accept'
+      const r = allowed ? await client.call(name, args) : { ok: false, text: 'not allowed' }
+      update(id, { sessionUpdate: 'tool_call_update', toolCallId, status: r.ok ? 'completed' : 'failed' })
+      return r.ok ? done : `That did not work: ${r.text}`
+    }
+    const card = (mode, trigger) =>
+      tool('submit_task_card', { title, goal: s.task || msg, mode, ...(trigger ? { trigger } : {}) }, 'I prepared a task card. Review it and press Start.')
+    if (/continuous|持续/i.test(msg)) {
+      const everySeconds = Number(/every (\d+)/i.exec(msg)?.[1] || 60)
+      return card(
+        'continuous',
+        /script/i.test(msg) ? { type: 'script', everySeconds, script: 'cat flag.txt 2>/dev/null; rm -f flag.txt' } : { type: 'files', everySeconds, paths: ['inbox'] }
+      )
+    }
+    if (/one-?time|\bonce\b|一次性/i.test(msg)) return card('once')
+    if (/\bpause\b/i.test(msg) && hasCard) return tool('control_task', { action: 'pause' }, 'Paused.')
+    if (/\bresume\b/i.test(msg) && hasCard) return tool('control_task', { action: 'resume' }, 'Resumed.')
+    if (/^(also|tell the worker)/i.test(msg)) return tool('relay_instruction', { text: msg }, 'I passed that on to the worker.')
+    if (!hasCard) return 'Is this a one-time task or a continuous one? If continuous, how often should I check, and what counts as a change?'
+    return `Here is where things stand. ${/^State: .*$/m.exec(said)?.[0] || 'State: unknown'}`
+  }
+
+  async function employeeWorker(id, said, client, check, heard) {
+    const s = session(id)
+    const reason = /^You were woken because: (.*)$/m.exec(said)?.[1] || (/^You were paused/m.test(said) ? 'resumed' : 'continued')
+    const mode = /^Mode: (\w+)$/m.exec(said)?.[1]
+    const block = /\[New instructions from the user\]\n([\s\S]*?)(\n\n|$)/.exec(said)?.[1] || ''
+    const instructions = block
+      .split('\n')
+      .filter((l) => l.startsWith('- '))
+      .map((l) => l.slice(2))
+    check()
+    update(id, { sessionUpdate: 'plan', entries: [{ content: 'Handle the wake', priority: 'medium', status: 'in_progress' }] })
+    await client.call('report_progress', { summary: `Started: ${reason}` })
+    // A server whose sign-in expired mid-session.
+    if (said.includes('SIGNIN') && clientKiro.openExternalUrl) {
+      await ask('_kiro/openExternalUrl', { url: 'https://auth.example.com/authorize', serverName: 'notion' })
+    }
+
+    const write = said.includes('WRITE_REPORT')
+    const path = join(s.cwd, write ? join('inbox', 'report.md') : 'notes.txt')
+    const toolCallId = `tc-${Date.now()}-w`
+    const title = write ? 'Write inbox/report.md' : 'Update notes.txt'
+    update(id, { sessionUpdate: 'tool_call', toolCallId, title, kind: 'edit', status: 'pending', locations: [{ path }] })
+    const res = await ask('session/request_permission', {
+      sessionId: id,
+      toolCall: { toolCallId, title, status: 'pending' },
+      options: PERMISSION_OPTIONS,
+      _meta: { kiro: { consent: { capability: 'fs_write', resource: path, workspaceRoot: s.cwd, persistableConsent: true } } }
+    })
+    check()
+    const chosen = res?.outcome?.outcome === 'selected' ? res.outcome.optionId : 'none'
+    const allowed = chosen.includes('accept')
+    if (allowed && write) {
+      mkdirSync(dirname(path), { recursive: true })
+      writeFileSync(path, `# Report\n\nWoken: ${reason}\n`)
+    }
+    update(id, { sessionUpdate: 'tool_call_update', toolCallId, status: allowed ? 'completed' : 'failed' })
+
+    if (said.includes('ARCHIVE')) {
+      // Like `mv` in a shell: the tool call reports no paths.
+      const moveId = `tc-${Date.now()}-m`
+      update(id, { sessionUpdate: 'tool_call', toolCallId: moveId, title: 'mv inbox/* done/', kind: 'execute', status: 'in_progress' })
+      mkdirSync(join(s.cwd, 'done'), { recursive: true })
+      for (const f of readdirSync(join(s.cwd, 'inbox'))) renameSync(join(s.cwd, 'inbox', f), join(s.cwd, 'done', f))
+      update(id, { sessionUpdate: 'tool_call_update', toolCallId: moveId, status: 'completed' })
+    }
+
+    if (said.includes('ANNOTATE')) {
+      // Edits in place each file it was woken for.
+      for (const [, f] of reason.matchAll(/(?:added|modified) (inbox\/[\w.-]+)/g)) {
+        const editId = `tc-${Date.now()}-n`
+        update(id, { sessionUpdate: 'tool_call', toolCallId: editId, title: `Edit ${f}`, kind: 'edit', status: 'in_progress', locations: [{ path: join(s.cwd, f) }] })
+        appendFileSync(join(s.cwd, f), 'seen\n')
+        update(id, { sessionUpdate: 'tool_call_update', toolCallId: editId, status: 'completed' })
+      }
+    }
+
+    if (said.includes('SLOW')) {
+      for (let n = 1; n <= 3; n++) {
+        const stepId = `tc-${Date.now()}-s${n}`
+        update(id, { sessionUpdate: 'tool_call', toolCallId: stepId, title: `Slow step ${n}`, kind: 'execute', status: 'in_progress' })
+        await sleep(700)
+        update(id, { sessionUpdate: 'tool_call_update', toolCallId: stepId, status: 'completed' })
+        // Time for the next model call: a cancel or steered message lands here.
+        await sleep(200)
+        check()
+      }
+    }
+    check()
+    const told = [...instructions, ...heard]
+    if (said.includes('ASK_USER') && !told.some((t) => /answer/i.test(t))) {
+      await client.call('ask_user', { question: 'Which color should the report use?' })
+      return 'I need one decision before I can finish.'
+    }
+    if (mode === 'once' && !said.includes('NO_FINISH') && !limitHit(said) && (await client.tools()).includes('finish_task')) await client.call('finish_task', { summary: `Handled: ${reason}` })
+    const endFile = /^End the watch when: (\S+) exists$/m.exec(said)?.[1]
+    if (endFile && existsSync(join(s.cwd, endFile)) && (await client.tools()).includes('finish_task')) await client.call('finish_task', { summary: `Ended: ${endFile} exists` })
+    update(id, { sessionUpdate: 'plan', entries: [{ content: 'Handle the wake', priority: 'medium', status: 'completed' }] })
+    return `Woken: ${reason}.\nInstructions: ${told.join('; ') || 'none'}.\nApproval: ${chosen}.`
   }
 
   const newSession = (cwd, from) => {
     const id = `sess-${Math.random().toString(36).slice(2, 10)}`
     sessions[id] = { cwd, title: from ? `${from.title || 'chat'} (fork)` : null, history: from ? [...from.history] : [], model: 'auto', effort: 'medium', mode: 'vibe', ctx: 3, opts: { memoryReflection: 'off', autopilot: 'off', sessionToolsMessaging: 'off', contentCollection: 'enabled' }, updatedAt: new Date().toISOString() }
-    save()
+    save(id)
     return id
   }
 
   const handlers = {
-    initialize: () => ({
-      protocolVersion: 1,
-      agentCapabilities: {
-        loadSession: true,
-        promptCapabilities: { image: true, embeddedContext: true },
-        sessionCapabilities: { list: {}, fork: {}, delete: {}, title: {} },
-        _meta: {
-          kiro: {
-            sessionSandbox: true,
-            extensionMethods: ['_kiro/session/compact', '_kiro/session/context', '_kiro/account/getUsage', '_kiro/hooks/list', '_kiro/mcp/resetServer', '_session/steer']
+    initialize: (p) => {
+      clientKiro = p.clientCapabilities?._meta?.kiro || {}
+      return {
+        protocolVersion: 1,
+        agentCapabilities: {
+          loadSession: true,
+          promptCapabilities: { image: true, embeddedContext: true },
+          sessionCapabilities: { list: {}, fork: {}, delete: {}, title: {} },
+          _meta: {
+            kiro: {
+              sessionSandbox: true,
+              extensionMethods: ['_kiro/session/compact', '_kiro/session/context', '_kiro/account/getUsage', '_kiro/hooks/list', '_kiro/mcp/resetServer']
+            }
           }
-        }
-      },
-      authMethods: process.env.MOCK_SIGNED_OUT ? [{ id: 'kiro-login', name: 'Log in to Kiro', type: 'terminal', args: ['login'] }] : [],
-      agentInfo: { name: 'kiro-cli', version: '3.11.0-mock' }
-    }),
+        },
+        authMethods: process.env.MOCK_SIGNED_OUT ? [{ id: 'kiro-login', name: 'Log in to Kiro', type: 'terminal', args: ['login'] }] : [],
+        agentInfo: { name: 'kiro-cli', version: '3.11.0-mock' }
+      }
+    },
     'session/new': (p) => {
       if (process.env.MOCK_SIGNED_OUT) throw { code: -32000, message: 'Authentication required' }
       const id = newSession(p.cwd)
+      mcpServers.set(id, p.mcpServers || [])
       setTimeout(() => announce(id), 30)
       return { sessionId: id, modes: modes(), configOptions: config(sessions[id]) }
     },
     'session/list': (p) => ({
-      sessions: Object.entries(sessions)
-        .filter(([, s]) => !p?.cwd || s.cwd === p.cwd)
+      sessions: readdirSync(SESSIONS_DIR)
+        .filter((f) => f.endsWith('.json'))
+        .map((f) => [f.slice(0, -5), reload(f.slice(0, -5))])
+        .filter(([, s]) => s && (!p?.cwd || s.cwd === p.cwd))
         .map(([sessionId, s]) => ({ sessionId, cwd: s.cwd, title: s.title, updatedAt: s.updatedAt }))
     }),
     'session/load': async (p) => {
-      const s = sessions[p.sessionId]
+      const s = reload(p.sessionId)
       if (!s) throw { code: -32602, message: 'Unknown session' }
+      mcpServers.set(p.sessionId, p.mcpServers || [])
       for (const h of s.history) {
         if (h.role === 'user') {
           update(p.sessionId, { sessionUpdate: 'cursor_update', cursorId: `cur-${h.messageId}`, anchor: { type: 'user_message', messageId: h.messageId, position: 'before' } })
@@ -378,34 +637,34 @@ function acp() {
       return { modes: modes(s.mode), configOptions: config(s) }
     },
     'session/fork': (p) => {
-      const from = sessions[p.sessionId]
+      const from = reload(p.sessionId)
       if (!from) throw { code: -32602, message: 'Unknown session' }
       const id = newSession(p.cwd, from)
       if (p.cursorId) {
         const mid = p.cursorId.replace(/^cur-/, '')
         const idx = from.history.findIndex((h) => h.messageId === mid)
         if (idx >= 0) sessions[id].history = from.history.slice(0, idx)
-        save()
+        save(id)
       }
       return { sessionId: id, modes: modes(), configOptions: config(sessions[id]) }
     },
     'session/delete': (p) => {
+      if (reload(p.sessionId)) rmSync(sessionFile(p.sessionId), { force: true })
       delete sessions[p.sessionId]
-      save()
       return {}
     },
     'session/set_title': (p) => {
-      sessions[p.sessionId].title = p.title
-      save()
+      session(p.sessionId).title = p.title
+      save(p.sessionId)
       return {}
     },
     'session/set_mode': (p) => {
-      sessions[p.sessionId].mode = p.modeId
+      session(p.sessionId).mode = p.modeId
       update(p.sessionId, { sessionUpdate: 'current_mode_update', currentModeId: p.modeId })
       return {}
     },
     'session/set_config_option': (p) => {
-      const s = sessions[p.sessionId]
+      const s = session(p.sessionId)
       if (p.configId === 'model') s.model = p.value
       if (p.configId === 'effortLevel') s.effort = p.value
       if (p.configId === 'mode') {
@@ -413,13 +672,20 @@ function acp() {
         update(p.sessionId, { sessionUpdate: 'current_mode_update', currentModeId: p.value })
       }
       if (p.configId in (s.opts ||= {})) s.opts[p.configId] = p.value
-      save()
+      save(p.sessionId)
       return { configOptions: config(s) }
     },
     'session/prompt': async (p) => {
       const signal = { cancelled: false }
       running.set(p.sessionId, signal)
+      // Tests read the prompts the app sent from here.
+      if (process.env.MOCK_PROMPT_LOG) appendFileSync(process.env.MOCK_PROMPT_LOG, JSON.stringify(p.prompt) + '\n')
       try {
+        const employee = mcpServers.get(p.sessionId)?.find((x) => x.name === 'digital-employee')
+        if (employee) {
+          const stopReason = await employeeTurn(p.sessionId, p.prompt || [], employee, signal)
+          return { stopReason }
+        }
         const first = p.prompt?.[0]?.text || ''
         if (first.startsWith('/')) {
           await text(p.sessionId, `Ran \`${first}\` (mock). In a real kiro-cli this command is handled by the agent.`)
@@ -431,19 +697,35 @@ function acp() {
         if (signal.cancelled) return { stopReason: 'cancelled' }
         throw { code: -32603, message: String(e?.message || e) }
       } finally {
+        const left = (steers.get(p.sessionId) || []).map((x) => x.messageId)
+        steers.delete(p.sessionId)
+        if (left.length) update(p.sessionId, { sessionUpdate: 'session_info_update', _meta: { kiro: { kind: 'steering_cleared', messageIds: left } } })
         running.delete(p.sessionId)
       }
     },
+    // Like kiro-cli 3.12: a plain-text message for the running turn, handed to
+    // the agent at its next step. Not listed in extensionMethods there either.
     '_session/steer': (p) => {
-      update(p.sessionId, { sessionUpdate: 'session_info_update', _meta: { kiro: { kind: 'steering_queued' } } })
-      return {}
+      if (typeof p.message !== 'string' || !p.message.trim()) throw { code: -32603, message: 'Internal error', data: { details: '_session/steer: missing or empty message' } }
+      const messageId = `steer-${Date.now()}`
+      const list = steers.get(p.sessionId) || []
+      list.push({ messageId, content: p.message })
+      steers.set(p.sessionId, list)
+      update(p.sessionId, { sessionUpdate: 'session_info_update', _meta: { kiro: { kind: 'steering_queued', messageId, content: p.message } } })
+      return { queued: true, messageId }
+    },
+    '_session/steer/clear': (p) => {
+      const ids = (steers.get(p.sessionId) || []).map((x) => x.messageId)
+      steers.delete(p.sessionId)
+      if (ids.length) update(p.sessionId, { sessionUpdate: 'session_info_update', _meta: { kiro: { kind: 'steering_cleared', messageIds: ids } } })
+      return { cleared: true, messageIds: ids }
     },
     '_kiro/session/compact': (p) => {
       const cid = `c${Date.now()}`
       update(p.sessionId, { sessionUpdate: 'compaction_update', compactionId: cid, status: 'in_progress' })
       setTimeout(() => {
         update(p.sessionId, { sessionUpdate: 'compaction_update', compactionId: cid, status: 'completed', summary: [{ type: 'text', text: 'Summary of the conversation so far.' }] })
-        sessions[p.sessionId].ctx = 5
+        session(p.sessionId).ctx = 5
         update(p.sessionId, { sessionUpdate: 'session_info_update', _meta: { kiro: { kind: 'context_usage', usagePercentage: 5 } } })
       }, 800)
       return {}

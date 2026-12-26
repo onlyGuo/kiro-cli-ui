@@ -25,7 +25,17 @@ const EXTRA = [
   'ready',
   'auth',
   'error',
-  'closed'
+  'closed',
+  // Errors the digital employee engine returns, translated when shown.
+  'Another Super Claude instance runs digital employees. Use that window instead.',
+  'Choose an existing workspace folder',
+  'Describe the task first',
+  'A digital employee cannot work in an untrusted workspace, because its tool calls are approved automatically',
+  'This workspace is untrusted, so a digital employee cannot work in it',
+  'The message is empty',
+  'There is no task card to confirm',
+  'The task card changed. Check it and confirm again.',
+  'Unknown digital employee'
 ]
 
 function files(dir: string): string[] {

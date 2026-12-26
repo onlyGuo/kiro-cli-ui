@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import type { ChatEntry, Employee } from '../../../shared/employee'
 import type { CliInfo, Prefs } from '../../../shared/ipc'
 import type { SessionState } from './types'
 import type { UsageSnapshot } from './usage'
@@ -12,6 +13,8 @@ export interface ConnInfo {
   error?: string
   stderr: string
   extMethods: string[]
+  /** kiro-cli has no _session/steer: messages sent mid-turn wait for the turn to end. */
+  noSteer?: boolean
   mcp?: any
   tools?: any
   events: { t: number; method: string; params: any }[]
@@ -45,7 +48,7 @@ export interface UsageState {
   fetchedAt?: number
 }
 
-export type View = 'chat' | 'settings' | 'terminal'
+export type View = 'chat' | 'settings' | 'terminal' | 'employees'
 export type Inspector = null | 'context' | 'mcp' | 'tools' | 'usage' | 'hooks' | 'console' | 'log' | 'stderr' | 'help' | 'rewind'
 
 interface State {
@@ -66,6 +69,14 @@ interface State {
   urlRequests: UrlRequest[]
   terminalRequest: { args: string[]; cwd: string; title: string; nonce: number } | null
   usage: UsageState
+  /** Digital employees, newest first. */
+  employees: Employee[]
+  employeesLoaded: boolean
+  /** The one selected in the Digital employees view. */
+  employeeId: string | null
+  /** Side chats and worker sessions of the ones opened in this window. */
+  employeeChats: Record<string, ChatEntry[]>
+  employeeWork: Record<string, SessionState>
 }
 
 export const useStore = create<State>(() => ({
@@ -85,7 +96,12 @@ export const useStore = create<State>(() => ({
   toasts: [],
   urlRequests: [],
   terminalRequest: null,
-  usage: { data: null, loading: false }
+  usage: { data: null, loading: false },
+  employees: [],
+  employeesLoaded: false,
+  employeeId: null,
+  employeeChats: {},
+  employeeWork: {}
 }))
 
 export const get = useStore.getState

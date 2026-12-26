@@ -6,8 +6,8 @@ export default defineConfig({
     build: {
       rollupOptions: {
         external: ['node-pty'],
-        // computer-mcp runs as its own process; see src/main/computer-mcp.ts.
-        input: { index: 'src/main/index.ts', 'computer-mcp': 'src/main/computer-mcp.ts' }
+        // computer-mcp and employee-mcp run as their own processes.
+        input: { index: 'src/main/index.ts', 'computer-mcp': 'src/main/computer-mcp.ts', 'employee-mcp': 'src/main/employee-mcp.ts' }
       }
     }
   },

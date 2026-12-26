@@ -1,8 +1,9 @@
-import { FolderOpen, MessageSquare, Settings, Slash, SquarePen, SquareTerminal } from 'lucide-react'
+import { BriefcaseBusiness, FolderOpen, MessageSquare, Settings, Slash, SquarePen, SquareTerminal } from 'lucide-react'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { basename } from '../lib/api'
 import { loadSession, newChat } from '../lib/client'
 import { paletteEntries, runSlash } from '../lib/commands'
+import { employeeSessions } from '../lib/employees'
 import { activeSession, get, set, useStore } from '../lib/store'
 import { pickWorkspace } from '../views/ChatView'
 import { useT } from '../lib/i18n'
@@ -20,6 +21,7 @@ export function Palette() {
   const [q, setQ] = useState('')
   const [sel, setSel] = useState(0)
   const lists = useStore((s) => s.lists)
+  const employees = useStore((s) => s.employees)
   const session = useStore((s) => (s.activeSessionId ? s.sessions[s.activeSessionId] : null))
   const close = () => set({ palette: false })
 
@@ -28,7 +30,8 @@ export function Palette() {
     const out: Entry[] = [
       { key: 'new', label: t('New chat'), icon: <SquarePen size={14} />, run: () => (cwd ? newChat(cwd) : pickWorkspace()) },
       { key: 'open', label: t('Open folder…'), icon: <FolderOpen size={14} />, run: pickWorkspace },
-      { key: 'term', label: t('Terminal'), icon: <SquareTerminal size={14} />, run: () => set({ view: 'terminal' }) }
+      { key: 'term', label: t('Terminal'), icon: <SquareTerminal size={14} />, run: () => set({ view: 'terminal' }) },
+      { key: 'employees', label: t('Digital employees'), icon: <BriefcaseBusiness size={14} />, run: () => set({ view: 'employees' }) }
     ]
     for (const [id, label] of [
       ['general', t('General')],
@@ -56,8 +59,10 @@ export function Palette() {
             else runSlash(s, `/${c.name}`).then((handled) => !handled && window.dispatchEvent(new CustomEvent('kiro:insert', { detail: `/${c.name}` })))
           }
         })
+    // Digital employee sessions are shown with their employee.
+    const hidden = employeeSessions(employees)
     for (const [path, l] of Object.entries(lists))
-      for (const s of l.items)
+      for (const s of l.items.filter((x) => !hidden.has(x.sessionId)))
         out.push({
           key: `x-${s.sessionId}`,
           label: s.title || t('Untitled session'),
@@ -66,7 +71,7 @@ export function Palette() {
           run: () => loadSession(path, s.sessionId)
         })
     return out
-  }, [lists, session, t])
+  }, [lists, employees, session, t])
 
   const shown = useMemo(() => {
     const ql = q.toLowerCase()

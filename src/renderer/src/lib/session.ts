@@ -1,7 +1,7 @@
 // Pure reducer from ACP `session/update` payloads to renderable session state.
 // No DOM or Electron imports, so it runs under `node --test`.
 
-import type { ContentBlock, Item, PendingPermission, SessionState, ToolState } from './types.ts'
+import type { SteerState, ContentBlock, Item, PendingPermission, SessionState, ToolState } from './types.ts'
 
 export function newSession(id: string, connId: string, cwd: string, init?: Partial<SessionState>): SessionState {
   return {
@@ -267,13 +267,13 @@ function applySessionInfo(s: SessionState, u: any): SessionState {
       next = { ...next, lastTurn: k }
       break
     case 'steering_queued':
-      next = push(next, (id) => ({ kind: 'notice', id, level: 'info', text: 'Message queued for the running turn.' }))
+      next = markSteer(next, k.messageId, 'queued', typeof k.content === 'string' ? k.content : undefined)
       break
     case 'steering_injected':
-      next = push(next, (id) => ({ kind: 'notice', id, level: 'info', text: 'Queued message delivered to the agent.' }))
+      next = markSteer(next, k.messageId, 'delivered')
       break
     case 'steering_cleared':
-      next = push(next, (id) => ({ kind: 'notice', id, level: 'info', text: 'Queued messages cleared.' }))
+      // Sent at the end of every turn; undelivered messages are handled there.
       break
     default:
       if (typeof k.kind === 'string' && /summar|compact/i.test(k.kind)) {
@@ -354,4 +354,42 @@ export function describeBlock(b: ContentBlock): string {
   if (b.type === 'resource_link') return `@${(b as any).name}`
   if (b.type === 'resource') return `@${(b as any).resource?.uri}`
   return `[${b.type}]`
+}
+
+/** The line naming an attached file in a prompt's text. */
+export function attachNote(path: string): string {
+  return `[Attached file: ${path}]`
+}
+
+/** The path in an attachment line, or null for any other line. */
+export function attachedPath(line: string): string | null {
+  return /^\[Attached file: (.+)\]$/.exec(line)?.[1] ?? null
+}
+
+/** Text of a message sent while a turn runs; kiro-cli only takes plain text. */
+export function steerText(blocks: ContentBlock[]): string | null {
+  if (!blocks.length || blocks.some((b) => b.type !== 'text')) return null
+  const text = blocks.map((b) => (b as any).text as string).join('\n').trim()
+  return text || null
+}
+
+/**
+ * Updates a steered message. Matched by kiro-cli's id, or, before the id is
+ * known, as the oldest message still sending with the same text.
+ */
+export function markSteer(s: SessionState, steerId: string | undefined, state: SteerState['state'], text?: string): SessionState {
+  const rank = { sending: 0, queued: 1, delivered: 2, dropped: 2 }
+  let idx = s.items.findIndex((i) => i.kind === 'user' && i.steer?.id && i.steer.id === steerId)
+  if (idx < 0) idx = s.items.findIndex((i) => i.kind === 'user' && i.steer?.state === 'sending' && (text === undefined || steerText(i.blocks) === text.trim()))
+  if (idx < 0) return s
+  const it = s.items[idx] as Extract<Item, { kind: 'user' }>
+  // Notifications and the request's reply can arrive in either order.
+  if (rank[state] < rank[it.steer!.state]) return steerId && !it.steer!.id ? replaceAt(s, idx, { ...it, steer: { ...it.steer!, id: steerId } }) : s
+  return replaceAt(s, idx, { ...it, steer: { id: steerId ?? it.steer!.id, state } })
+}
+
+/** The model appends "[STEERING steer-…: …]" after using a steered message. */
+const STEER_NOTE = /\s*\[STEERING steer-[^\]\n]*(?:\]|$)/g
+export function stripSteerNotes(text: string): string {
+  return text.includes('[STEERING') ? text.replace(STEER_NOTE, '') : text
 }

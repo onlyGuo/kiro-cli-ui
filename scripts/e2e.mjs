@@ -1,8 +1,9 @@
 // End-to-end smoke test: launches the built app against the mock kiro-cli,
-// drives a full chat turn and saves screenshots. Run `npm run build` first.
+// drives a full chat turn and a digital employee, and saves screenshots.
+// Run `npm run build` first.
 //   node scripts/e2e.mjs [screenshot-dir]
 
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { _electron as electron } from 'playwright-core'
@@ -14,39 +15,63 @@ mkdirSync(shots, { recursive: true })
 const base = mkdtempSync(join(tmpdir(), 'super-claude-e2e-'))
 const ws = join(base, 'demo-project')
 mkdirSync(join(ws, 'src'), { recursive: true })
+mkdirSync(join(ws, 'inbox'), { recursive: true })
 writeFileSync(join(ws, 'README.md'), '# Demo project\n')
 writeFileSync(join(ws, 'src', 'hello.ts'), "export function hello(name: string) {\n  return 'Hello ' + name\n}\n")
 const userData = join(base, 'user-data')
 mkdirSync(userData, { recursive: true })
+const mock = join(root, 'scripts', 'mock-kiro-cli.mjs')
 writeFileSync(
   join(userData, 'prefs.json'),
   JSON.stringify({
-    cliPath: join(root, 'scripts', 'mock-kiro-cli.mjs'),
+    cliPath: mock,
     theme: process.env.THEME || 'dark',
     language: 'en',
     workspaces: [{ path: ws, name: 'demo-project', trust: 'trusted', lastOpened: Date.now() }]
   })
 )
 
-const app = await electron.launch({
-  args: [join(root, 'out', 'main', 'index.js')],
-  env: { ...process.env, SUPER_CLAUDE_USER_DATA: userData, TMPDIR: base, KIRO_HOME: join(base, 'kiro-home') }
+// KIRO_CLI_PATH overrides the path in prefs, so it has to name the mock too.
+const env = {
+  ...process.env,
+  KIRO_CLI_PATH: mock,
+  SUPER_CLAUDE_USER_DATA: userData,
+  SUPER_CLAUDE_EMPLOYEE_MIN_SECONDS: '1',
+  TMPDIR: base,
+  KIRO_HOME: join(base, 'kiro-home')
+}
+const app = await electron.launch({ args: [join(root, 'out', 'main', 'index.js')], env })
+// Record notifications instead of showing them on the screen.
+await app.evaluate(({ Notification }) => {
+  globalThis.notices = []
+  Notification.prototype.show = function () {
+    globalThis.notices.push(this)
+  }
 })
-const page = await app.firstWindow()
-await page.setViewportSize({ width: 1320, height: 860 }).catch(() => {})
 const errors = []
-page.on('pageerror', (e) => errors.push(e.message))
-page.on('console', (m) => m.type() === 'error' && errors.push(m.text()))
-const shot = async (name) => {
-  await page.waitForTimeout(250)
-  await page.screenshot({ path: join(shots, `${name}.png`) })
+const watched = new WeakSet()
+/** Collects the errors of a window and accepts its confirm dialogs. */
+const watch = (p) => {
+  if (watched.has(p)) return p
+  watched.add(p)
+  p.on('pageerror', (e) => errors.push(e.message))
+  p.on('console', (m) => m.type() === 'error' && errors.push(m.text()))
+  p.on('dialog', (d) => d.accept())
+  return p
+}
+app.on('window', watch)
+const page = watch(await app.firstWindow())
+await page.setViewportSize({ width: 1320, height: 860 }).catch(() => {})
+const shot = async (name, p = page) => {
+  await p.waitForTimeout(250)
+  await p.screenshot({ path: join(shots, `${name}.png`) })
   console.log('saved', name)
 }
 const step = async (name, fn) => {
   try {
     await fn()
   } catch (e) {
-    await shot(`FAIL-${name}`)
+    for (const [i, p] of app.windows().entries()) await shot(`FAIL-${name}${i ? `-${i + 1}` : ''}`, p).catch(() => {})
     if (errors.length) console.error('Renderer errors:\n' + errors.join('\n'))
     throw new Error(`${name}: ${e.message}`)
   }
@@ -198,16 +223,349 @@ await step('terminal', async () => {
   await shot('09-terminal')
 })
 
+// ---- Digital employees ------------------------------------------------------
+
+/** The records the engine keeps, newest first. */
+const records = () =>
+  readdirSync(join(userData, 'employees'))
+    .flatMap((id) => {
+      try {
+        return [JSON.parse(readFileSync(join(userData, 'employees', id, 'employee.json'), 'utf8')).employee]
+      } catch {
+        return [] // being deleted
+      }
+    })
+    .sort((a, b) => b.createdAt - a.createdAt)
+const until = async (what, check, ms = 20000) => {
+  const end = Date.now() + ms
+  while (!(await check())) {
+    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`)
+    await new Promise((r) => setTimeout(r, 100))
+  }
+}
+/** Runs fn on the BrowserWindow behind a page. */
+const native = async (p, fn) => (await app.browserWindow(p)).evaluate(fn)
+const windowCount = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)
+const openWindow = async (click) => {
+  const opened = app.waitForEvent('window')
+  await click()
+  return watch(await opened)
+}
+/** Sidebar rows of the employees' sessions, which should not be listed. */
+const listedSessions = async (p) => {
+  const ids = records().flatMap((e) => [e.frontSessionId, e.workerSessionId]).filter(Boolean)
+  for (const id of ids) {
+    if (!existsSync(join(base, 'super-claude-mock', 'sessions', `${id}.json`))) throw new Error(`no session ${id} to hide`)
+  }
+  await p.locator('.sess', { hasText: 'Make the greeting friendlier' }).waitFor()
+  let listed = 0
+  for (const id of ids) listed += await p.locator(`.sess[title="${id}"]`).count()
+  return listed
+}
+
+const chatInput = (p) => p.locator('.emp-composer textarea')
+const say = async (p, text) => {
+  await chatInput(p).fill(text)
+  await chatInput(p).press('Enter')
+}
+const pill = (p, text) => p.locator('.emp-title .pill', { hasText: text })
+const tab = (p, name) => p.locator('.emp-tabs button', { hasText: name }).click()
+let small
+
+await step('employee intake', async () => {
+  await page.locator('.sidebar .nav-item', { hasText: 'Digital employees' }).click()
+  await page.getByText('Hire a digital employee').waitFor()
+  await shot('employee-01-empty')
+  await page.getByRole('button', { name: 'New digital employee' }).click()
+  await page.locator('#emp-task').fill('Summarize new files in inbox')
+  await shot('employee-02-new')
+  await page.locator('.modal').getByRole('button', { name: 'Create' }).click()
+  await page.locator('.emp-chat .msg-agent', { hasText: 'one-time task or a continuous one' }).waitFor()
+  await shot('employee-03-intake')
+  await say(page, 'continuous, every 1 seconds')
+  const card = page.locator('.task-card.pending')
+  await card.getByText('Checks inbox every 1 s').waitFor()
+  // Watched content reaches an agent that approves its own actions: say so.
+  await card.locator('.task-notice', { hasText: 'can steer this agent' }).waitFor()
+  // The chat keeps following when content grows between a scroll to the bottom
+  // and its scroll event, as a card that renders late does.
+  await page.locator('.emp-chat .msg-agent', { hasText: 'press Start.' }).waitFor()
+  const behind = await page.evaluate(async () => {
+    const el = document.querySelector('.emp-chat-scroll')
+    const frame = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r)))
+    const added = []
+    const grow = () => added.push(el.firstElementChild.appendChild(Object.assign(document.createElement('div'), { style: 'flex: none; height: 40px' })))
+    el.scrollTop = el.scrollHeight
+    await frame()
+    grow()
+    el.scrollTop = el.scrollHeight
+    grow()
+    await frame()
+    grow()
+    await frame()
+    const distance = el.scrollHeight - el.scrollTop - el.clientHeight
+    for (const d of added) d.remove()
+    return distance
+  })
+  if (behind > 8) throw new Error(`the chat stopped following: ${behind}px behind`)
+  await shot('employee-04-task-card')
+  // Confirming has to name the card revision the user saw.
+  const unnamed = await page.evaluate(async () => window.kiro.employee.confirm((await window.kiro.employee.list()).result[0].id, {}))
+  if (unnamed.ok) throw new Error('a confirm without the card revision was accepted')
+  await card.getByRole('button', { name: 'Start', exact: true }).click()
+  await pill(page, 'Watching').waitFor()
+  await shot('employee-05-watching')
+  // At the main window's minimum size.
+  await page.setViewportSize({ width: 880, height: 560 })
+  await page.waitForTimeout(300)
+  const cut = await page.evaluate(() =>
+    [...document.querySelectorAll('.emp-actions button, .emp-tabs button, .emp-composer .send')]
+      .filter((b) => b.getBoundingClientRect().right > innerWidth)
+      .map((b) => b.title || b.textContent)
+  )
+  if (cut.length) throw new Error(`clipped at 880px: ${cut.join(', ')}`)
+  await shot('employee-05a-min-window')
+  await page.setViewportSize({ width: 1320, height: 860 })
+  await tab(page, 'Task card')
+  await page.locator('.task-card', { hasText: 'Current task card' }).waitFor()
+  await shot('employee-05b-card-tab')
+})
+
+await step('employee wakes on a new file', async () => {
+  await tab(page, 'Activity')
+  writeFileSync(join(ws, 'inbox', 'a.txt'), 'hello\n')
+  await page.locator('.emp-wake', { hasText: 'added inbox/a.txt' }).locator('.pill', { hasText: 'Round done' }).waitFor({ timeout: 20000 })
+  await pill(page, 'Watching').waitFor()
+  await shot('employee-06-activity')
+  await tab(page, 'Work session')
+  await page.locator('.emp-work .msg-agent', { hasText: 'Woken: files changed: added inbox/a.txt' }).waitFor()
+  await shot('employee-07-work-session')
+})
+
+await step('small chat window', async () => {
+  small = await openWindow(() => page.getByRole('button', { name: 'Chat window' }).click())
+  await say(small, 'what is the progress?')
+  await small.locator('.emp-chat .msg-agent', { hasText: 'Here is where things stand.' }).waitFor({ timeout: 15000 })
+  await shot('employee-08-small-window', small)
+
+  const onTop = () => native(small, (w) => w.isAlwaysOnTop())
+  if (!(await onTop())) throw new Error('the small window should stay on top')
+  await small.getByTitle('Stop keeping on top').click()
+  await until('unpinned', async () => !(await onTop()))
+  await small.getByTitle('Keep on top', { exact: true }).click()
+
+  // It has to fit at its minimum width.
+  await native(small, (w) => w.setSize(340, 640))
+  await small.waitForTimeout(300)
+  const clipped = await small.evaluate(() =>
+    [...document.querySelectorAll('.emp-window-head button, .emp-window-bar button, .emp-composer .send')]
+      .filter((b) => b.getBoundingClientRect().right > innerWidth)
+      .map((b) => b.title || b.textContent)
+  )
+  if (clipped.length) throw new Error(`clipped at 340px: ${clipped.join(', ')}`)
+  await shot('employee-09-small-narrow', small)
+})
+
+await step('new instructions reach the worker', async () => {
+  // The small window does not show the work session, so it gets none of it.
+  await small.evaluate(() => {
+    window.workEvents = 0
+    window.kiro.employee.onEvent((e) => e.type === 'worker' && window.workEvents++)
+  })
+  await say(small, 'also list file sizes')
+  await small.locator('.emp-line', { hasText: 'The task received: also list file sizes' }).waitFor({ timeout: 20000 })
+  await page.locator('.emp-work .msg-agent', { hasText: 'Instructions: also list file sizes' }).waitFor({ timeout: 20000 })
+  await small.locator('.emp-window-bar .pill', { hasText: 'Watching' }).waitFor({ timeout: 20000 })
+  if (await small.evaluate(() => window.workEvents)) throw new Error('the small window got the work session')
+  await shot('employee-10-instruction', small)
+})
+
+await step('pause and resume', async () => {
+  await page.locator('.emp-actions').getByRole('button', { name: 'Pause' }).click()
+  await pill(page, 'Paused').waitFor()
+  await small.locator('.emp-window-bar .pill', { hasText: 'Paused' }).waitFor()
+  await shot('employee-11-paused')
+  await shot('employee-11b-paused-small', small)
+  await page.locator('.emp-actions').getByRole('button', { name: 'Resume' }).click()
+  await pill(page, 'Watching').waitFor()
+})
+
+await step('employee sessions stay out of the sidebar and the palette', async () => {
+  await page.locator('.ws-head', { hasText: 'demo-project' }).hover()
+  await page.locator('.ws-head .ws-actions button').last().click()
+  await page.locator('.popover .menu-item', { hasText: 'Refresh sessions' }).click()
+  await page.waitForTimeout(800)
+  if (await listedSessions(page)) throw new Error('employee sessions are listed')
+  await native(page, (w) => w.webContents.send('menu', 'command-palette'))
+  await page.locator('.palette-list .menu-item', { hasText: 'Make the greeting friendlier' }).waitFor()
+  // They have no title in the mock, so they would show as untitled.
+  if (await page.locator('.palette-list .menu-item', { hasText: 'Untitled session' }).count()) throw new Error('employee sessions are in the palette')
+  await page.locator('.palette-input').press('Escape')
+})
+
+await step('a second instance leaves the employees to the first', async () => {
+  const second = await electron.launch({ args: [join(root, 'out', 'main', 'index.js')], env })
+  try {
+    const p = watch(await second.firstWindow())
+    await p.locator('.sidebar .nav-item', { hasText: 'Digital employees' }).waitFor()
+    const r = await p.evaluate(async (cwd) => [await window.kiro.employee.list(), await window.kiro.employee.create({ cwd, task: 'x' })], ws)
+    if (r[0].result.length || !/Another Super Claude instance/.test(r[1].error?.message)) throw new Error(JSON.stringify(r))
+  } finally {
+    await second.close()
+  }
+})
+
+let main
+await step('keeps working with the main window closed', async () => {
+  await native(page, (w) => w.close())
+  await until('the main window to close', async () => (await windowCount()) === 1)
+  writeFileSync(join(ws, 'inbox', 'b.txt'), 'more\n')
+  await until('a wake without the window', () => records()[0].wakes.some((w) => w.reason.includes('inbox/b.txt') && w.outcome === 'ok'))
+  main = await openWindow(() => app.evaluate(({ app }) => app.emit('activate')))
+  await main.setViewportSize({ width: 1320, height: 860 }).catch(() => {})
+  if (await listedSessions(main)) throw new Error('employee sessions are listed')
+  await main.locator('.sidebar .nav-item', { hasText: 'Digital employees' }).click()
+  await tab(main, 'Activity')
+  await main.locator('.emp-wake', { hasText: 'added inbox/b.txt' }).waitFor()
+  await shot('employee-12-woke-while-closed', main)
+})
+
+await step('open in the main window', async () => {
+  await main.locator('button[title="Back to chat"]:visible').click()
+  await small.getByTitle('Open in main window', { exact: true }).click()
+  await main.locator('.emp-title', { hasText: 'Summarize new files in inbox' }).waitFor()
+  // With the main window closed, a new one opens on the employee.
+  await native(main, (w) => w.close())
+  await until('the main window to close', async () => (await windowCount()) === 1)
+  main = await openWindow(() => small.getByTitle('Open in main window', { exact: true }).click())
+  await main.setViewportSize({ width: 1320, height: 860 }).catch(() => {})
+  await main.locator('.emp-title', { hasText: 'Summarize new files in inbox' }).waitFor()
+})
+
+await step('employees in Chinese', async () => {
+  await main.evaluate(() => window.kiro.prefs.set({ language: 'zh' }))
+  await main.reload()
+  await small.reload()
+  await small.locator('.emp-window-bar .pill', { hasText: '监听中' }).waitFor()
+  await shot('employee-zh-01-small', small)
+  await main.locator('.sidebar .nav-item', { hasText: '数字员工' }).click()
+  await main.locator('.emp-chat .msg-agent').first().waitFor()
+  await shot('employee-zh-02-chat', main)
+  await tab(main, '任务卡')
+  await shot('employee-zh-03-card', main)
+  await tab(main, '运行记录')
+  await shot('employee-zh-04-activity', main)
+
+  // A second one, with a check script, in a folder picked in the (stubbed) system
+  // dialog: its pending card in the view and the small window.
+  const folder = join(base, '另一个项目')
+  mkdirSync(folder)
+  await app.evaluate(({ dialog }, dir) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [dir] })
+  }, folder)
+  await main.getByRole('button', { name: '新建数字员工' }).click()
+  await main.getByRole('button', { name: '选择文件夹…' }).click()
+  await until('the folder to be selected', async () => (await main.locator('#emp-workspace').inputValue()) === folder)
+  await main.locator('#emp-task').fill('持续监控：用 script 检查 flag.txt，里面有内容就处理掉')
+  await main.locator('.modal').getByRole('button', { name: '创建' }).click()
+  await main.locator('.task-card.pending .task-script').waitFor()
+  await main.locator('.task-card.pending .task-notice', { hasText: '检查脚本直接以你的账户运行' }).waitFor()
+  await main.locator('.task-card.pending .task-notice', { hasText: '文字可能左右它的行为' }).waitFor()
+  if (records()[0].cwd !== folder) throw new Error(`created in ${records()[0].cwd}`)
+  await pill(main, '待确认').waitFor()
+  await shot('employee-zh-05-script-card', main)
+  const other = await openWindow(() => main.getByRole('button', { name: '小窗' }).click())
+  await other.locator('.task-card.pending').waitFor()
+  await native(other, (w) => w.setSize(340, 640))
+  await other.reload()
+  await other.locator('.task-card.pending').waitFor()
+  await other.waitForTimeout(500)
+  // A card taller than the window starts at its title.
+  const above = await other.evaluate(() => document.querySelector('.task-card-title').getBoundingClientRect().top < document.querySelector('.emp-chat-scroll').getBoundingClientRect().top)
+  if (above) throw new Error('the card title is scrolled out of view')
+  await shot('employee-zh-06-small-card', other)
+  await main.getByTitle('删除', { exact: true }).click()
+  await until('the second one to go', () => records().length === 1)
+  await until('its window to close', async () => (await windowCount()) === 2)
+})
+
+await step('a watched folder that goes missing is reported', async () => {
+  await tab(main, '对话')
+  renameSync(join(ws, 'inbox'), join(ws, 'inbox-away'))
+  await main.locator('.emp-detail > .notice', { hasText: 'inbox 不存在' }).waitFor()
+  await small.locator('.emp-line', { hasText: 'inbox 不存在' }).waitFor()
+  await shot('employee-zh-06a-missing', main)
+  await shot('employee-zh-06b-missing-small', small)
+  renameSync(join(ws, 'inbox-away'), join(ws, 'inbox'))
+  await main.locator('.emp-detail > .notice', { hasText: 'inbox 不存在' }).waitFor({ state: 'detached' })
+})
+
+await step('stop', async () => {
+  await main.locator('.emp-actions').getByRole('button', { name: '停止' }).click()
+  await pill(main, '已停止').waitFor()
+  await small.locator('.emp-window-bar .pill', { hasText: '已停止' }).waitFor()
+  writeFileSync(join(ws, 'inbox', 'c.txt'), 'late\n')
+  await main.waitForTimeout(2500)
+  if (records()[0].wakes.some((w) => w.reason.includes('inbox/c.txt'))) throw new Error('it woke after Stop')
+  await shot('employee-zh-07-stopped', main)
+})
+
+await step('a one-time task pauses after its step, asks, finishes and notifies', async () => {
+  await main.getByRole('button', { name: '新建数字员工' }).click()
+  await main.locator('#emp-task').fill('one-time SLOW ASK_USER: tidy the notes')
+  await main.locator('.modal').getByRole('button', { name: '创建' }).click()
+  await main.locator('.task-card.pending').getByRole('button', { name: '开始', exact: true }).click()
+  await tab(main, '运行记录')
+  await main.locator('.emp-now', { hasText: 'Slow step 1' }).waitFor()
+  await shot('employee-zh-08-working', main)
+  await main.locator('.emp-now', { hasText: 'Slow step 2' }).waitFor()
+  await main.locator('.emp-actions').getByRole('button', { name: '暂停', exact: true }).click()
+  await main.locator('.emp-actions').getByRole('button', { name: '立即暂停' }).waitFor()
+  await shot('employee-zh-09-pausing', main)
+  await pill(main, '已暂停').waitFor()
+  await main.locator('.emp-actions').getByRole('button', { name: '继续' }).click()
+
+  await pill(main, '需要你处理').waitFor({ timeout: 20000 })
+  await main.locator('.sidebar .badge', { hasText: '1' }).waitFor()
+  await tab(main, '对话')
+  await main.locator('.emp-note', { hasText: 'Which color should the report use?' }).waitFor()
+  // The reply left mid-reveal when the tab changed finishes on the way back.
+  await main.locator('.emp-chat .msg-agent', { hasText: 'press Start.' }).waitFor()
+  await shot('employee-zh-10-needs-you', main)
+  await say(main, 'also the answer is blue')
+  await pill(main, '已完成').waitFor({ timeout: 20000 })
+  await main.locator('.emp-note', { hasText: '任务完成' }).waitFor()
+  await shot('employee-zh-11-done', main)
+
+  const name = '「one-time SLOW ASK_USER: tidy the notes」'
+  const notices = await app.evaluate(() => globalThis.notices.map((n) => n.title))
+  // The missing folder earlier notified once.
+  if (notices.filter((n) => n.endsWith('看不到监听的文件')).length !== 1) throw new Error(`watch notifications: ${notices.join(' | ')}`)
+  for (const title of [`${name}需要你处理`, `${name}已完成`]) if (!notices.includes(title)) throw new Error(`notifications: ${notices.join(' | ')}`)
+  const clicked = await openWindow(() => app.evaluate(() => globalThis.notices.at(-1).emit('click')))
+  await clicked.locator('.emp-note', { hasText: '任务完成' }).waitFor()
+  await main.evaluate(() => window.kiro.prefs.set({ language: 'en' }))
+})
+
 await app.close()
 
-// Signed-out account: the chat shows the sign-in screen.
-const app2 = await electron.launch({
-  args: [join(root, 'out', 'main', 'index.js')],
-  env: { ...process.env, SUPER_CLAUDE_USER_DATA: userData, TMPDIR: base, KIRO_HOME: join(base, 'kiro-home'), MOCK_SIGNED_OUT: '1' }
-})
+// A relaunch with a signed-out account.
+const app2 = await electron.launch({ args: [join(root, 'out', 'main', 'index.js')], env: { ...env, MOCK_SIGNED_OUT: '1' } })
 const page2 = await app2.firstWindow()
 page2.on('pageerror', (e) => errors.push(e.message))
 try {
+  // Employees come back after a relaunch, and their work session is replayed.
+  await page2.locator('.sidebar .nav-item', { hasText: 'Digital employees' }).click()
+  await page2.locator('.emp-title', { hasText: 'tidy the notes' }).waitFor()
+  await page2.locator('.emp-tabs button', { hasText: 'Work session' }).click()
+  await page2.locator('.emp-work .msg-agent', { hasText: 'Woken: resumed' }).waitFor({ timeout: 10000 })
+  // The folder picked earlier is now the most recent workspace.
+  await page2.locator('.ws-head', { hasText: 'demo-project' }).click()
+  if (await listedSessions(page2)) throw new Error('employee sessions are listed after a relaunch')
+  await page2.waitForTimeout(400)
+  await page2.screenshot({ path: join(shots, 'employee-13-after-relaunch.png') })
+  console.log('saved employee-13-after-relaunch')
+  // Signed-out account: the chat shows the sign-in screen.
   await page2.getByRole('button', { name: 'New chat' }).last().click()
   await page2.getByText('Sign in to Kiro').waitFor({ timeout: 10000 })
   await page2.getByRole('button', { name: 'Log in to Kiro' }).waitFor()

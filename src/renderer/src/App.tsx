@@ -1,25 +1,21 @@
 import { AlertTriangle, CheckCircle2, ExternalLink, Info, PanelLeftOpen, XCircle } from 'lucide-react'
 import { useEffect } from 'react'
-import { SkinBackdrop } from './components/SkinBackdrop'
-import { ChromeOver } from './skins/Chrome'
-import { useClickBursts } from './skins/effects'
-import { skinArt } from './lib/skinArt'
-import { skinOf } from './lib/skins'
 import { InspectorDrawer } from './components/Inspector'
 import { Palette } from './components/Palette'
 import { Sidebar } from './components/Sidebar'
 import { Modal } from './components/ui'
 import { api } from './lib/api'
 import { answerUrlRequest, newChat, startEventLoop } from './lib/client'
+import { openEmployee, startEmployees } from './lib/employees'
 import { get, set, useStore } from './lib/store'
 import { ChatView, pickWorkspace } from './views/ChatView'
+import { EmployeesView } from './views/EmployeesView'
 import { SettingsView } from './views/SettingsView'
 import { TerminalView } from './views/TerminalView'
 import { useLang, useT } from './lib/i18n'
 
-function useTheme() {
+export function useTheme() {
   const theme = useStore((s) => s.prefs?.theme || 'system')
-  const skin = skinOf(useStore((s) => s.prefs?.skin))
   const fontSize = useStore((s) => s.prefs?.fontSize || 14)
   const lang = useLang()
   useEffect(() => {
@@ -27,30 +23,20 @@ function useTheme() {
   }, [lang])
   useEffect(() => {
     const mq = window.matchMedia('(prefers-color-scheme: dark)')
-    const root = document.documentElement
     const apply = () => {
-      // A skin brings its own tone; the theme switch only applies without one.
-      const dark = skin.id !== 'none' ? skin.tone === 'dark' : theme === 'dark' || (theme === 'system' && mq.matches)
-      root.dataset.theme = dark ? 'dark' : 'light'
+      const dark = theme === 'dark' || (theme === 'system' && mq.matches)
+      document.documentElement.dataset.theme = dark ? 'dark' : 'light'
     }
-    if (skin.id === 'none') delete root.dataset.skin
-    else root.dataset.skin = skin.id
     apply()
     mq.addEventListener('change', apply)
     return () => mq.removeEventListener('change', apply)
-  }, [theme, skin.id])
-  useEffect(() => {
-    api.window.vibrancy(!!skin.vibrancy).then((on) => {
-      if (on) document.documentElement.dataset.vibrancy = ''
-      else delete document.documentElement.dataset.vibrancy
-    })
-  }, [skin.vibrancy])
+  }, [theme])
   useEffect(() => {
     document.documentElement.style.setProperty('--fs', `${fontSize}px`)
   }, [fontSize])
 }
 
-function Toasts() {
+export function Toasts() {
   const toasts = useStore((s) => s.toasts)
   return (
     <div className="toasts">
@@ -114,20 +100,22 @@ export function App() {
   const sidebar = useStore((s) => s.sidebar)
   const inspector = useStore((s) => s.inspector)
   const palette = useStore((s) => s.palette)
-  const skin = skinOf(useStore((s) => s.prefs?.skin))
-  const skinMotion = useStore((s) => s.prefs?.skinMotion ?? true)
   useTheme()
-  useClickBursts(skin.id, skinMotion)
 
   useEffect(() => {
     startEventLoop()
+    startEmployees()
     ;(async () => {
       const prefs = await api.prefs.get()
       const recent = [...prefs.workspaces].sort((a, b) => b.lastOpened - a.lastOpened)[0]
       set({ prefs, activeCwd: recent?.path || null })
+      // A new window opened from an employee's small window.
+      const shown = /^#show=([\w-]+)$/.exec(window.location.hash)?.[1]
+      if (shown) openEmployee(shown)
       set({ cli: await api.cli.info() })
     })()
-    return api.onMenu((a) => {
+    const offShow = api.employee.onShow(openEmployee)
+    const offMenu = api.onMenu((a) => {
       if (a === 'new-chat') {
         const cwd = get().activeCwd
         cwd ? newChat(cwd) : pickWorkspace()
@@ -136,13 +124,14 @@ export function App() {
       else if (a === 'command-palette') set({ palette: !get().palette })
       else if (a === 'toggle-sidebar') set({ sidebar: !get().sidebar })
     })
+    return () => {
+      offShow()
+      offMenu()
+    }
   }, [])
 
   if (!ready) return null
   return (
-    <div className="skin-root">
-    <div className="skin-window">
-    {skin.id !== 'none' && <SkinBackdrop key={skin.id} particles={skin.particles} motion={skinMotion} art={skinArt(skin.id)} />}
     <div className={`app platform-${api.platform} ${sidebar ? '' : 'sidebar-hidden'}`}>
       {sidebar && <Sidebar />}
       <main className="main">
@@ -153,7 +142,7 @@ export function App() {
         )}
         <div className="content-row">
           <div className="main" style={{ display: view === 'terminal' ? 'none' : 'flex' }}>
-            {view === 'settings' ? <SettingsView /> : <ChatView />}
+            {view === 'settings' ? <SettingsView /> : view === 'employees' ? <EmployeesView /> : <ChatView />}
           </div>
           <TerminalView visible={view === 'terminal'} />
           {inspector && view === 'chat' && <InspectorDrawer kind={inspector} />}
@@ -162,9 +151,6 @@ export function App() {
       {palette && <Palette />}
       <UrlRequests />
       <Toasts />
-    </div>
-    </div>
-    {skin.id !== 'none' && <ChromeOver skin={skin.id} />}
     </div>
   )
 }

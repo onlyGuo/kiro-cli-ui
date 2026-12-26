@@ -1,12 +1,9 @@
 import { Loader2 } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import { useT } from '../lib/i18n'
-import { useStore } from '../lib/store'
-import { SkinSpinner } from '../skins/effects'
 
 export function Spinner({ size = 14 }: { size?: number }) {
-  const skin = useStore((s) => s.prefs?.skin || 'none')
-  return (skin !== 'none' && <SkinSpinner skin={skin} size={size} />) || <Loader2 size={size} className="spin" />
+  return <Loader2 size={size} className="spin" />
 }
 
 export function Switch({ on, onChange, disabled }: { on: boolean; onChange: (v: boolean) => void; disabled?: boolean }) {

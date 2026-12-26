@@ -2,13 +2,13 @@ import { AlertTriangle, Brain, Check, ChevronRight, Copy, GitBranch, Info, Layer
 import { memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { fmtMs } from '../lib/api'
 import { forkSession, sessionCap } from '../lib/client'
-import { describeBlock, findKey } from '../lib/session'
+import { attachedPath, describeBlock, findKey, stripSteerNotes } from '../lib/session'
 import { useStore } from '../lib/store'
-import type { Item, SessionState } from '../lib/types'
+import type { ContentBlock, Item, SessionState } from '../lib/types'
 import { Markdown } from './Markdown'
 import { PermissionPrompt, ToolCard } from './ToolCard'
 import { Spinner } from './ui'
-import { fadeTokens, useFirstSeen, useSmoothText } from '../lib/smooth'
+import { useFirstSeen, useSmoothText } from '../lib/smooth'
 import { useT, type TFn } from '../lib/i18n'
 
 function CopyBtn({ text }: { text: string }) {
@@ -29,23 +29,51 @@ function CopyBtn({ text }: { text: string }) {
   )
 }
 
+const filePill = (name: string, key: string | number, title?: string) => (
+  <span key={key} className="pill accent" style={{ margin: '2px 4px 2px 0' }} title={title}>
+    @{name}
+  </span>
+)
+
+/**
+ * A user text block. Attachment lines show as file pills, unless a resource
+ * block for the same file already shows one.
+ */
+function UserText({ text, blocks }: { text: string; blocks: ContentBlock[] }) {
+  const lines = text.split('\n')
+  if (!lines.some((l) => attachedPath(l))) return <span>{text}</span>
+  const linked = new Set(blocks.map((b: any) => (b.type === 'resource_link' ? b.uri : b.type === 'resource' ? b.resource?.uri : null)).filter(Boolean))
+  const plain = lines.filter((l) => !attachedPath(l)).join('\n').trimEnd()
+  const pills = lines
+    .map(attachedPath)
+    .filter((p): p is string => !!p && !linked.has('file://' + p))
+    .map((p) => filePill(p.split('/').pop() || p, p, p))
+  return (
+    <>
+      {plain && <span>{plain}</span>}
+      {pills.length > 0 && <div>{pills}</div>}
+    </>
+  )
+}
+
 function UserMsg({ item, session }: { item: Extract<Item, { kind: 'user' }>; session: SessionState }) {
   const t = useT()
   const cursor = item.messageId ? session.cursors[item.messageId] : undefined
   const canFork = sessionCap(session.connId, 'fork')
   const text = item.blocks.map(describeBlock).join('\n')
+  const steer = item.steer
   return (
-    <div className="msg-user">
+    <div className={`msg-user ${steer ? `steer steer-${steer.state}` : ''}`}>
+      {steer && (
+        <div className="steer-label">
+          {steer.state === 'delivered' ? t('Sent to the agent') : steer.state === 'dropped' ? t('Not delivered: the turn was stopped') : t('Waiting for the agent’s next step')}
+        </div>
+      )}
       <div className="bubble">
         {item.blocks.map((b: any, i) => {
-          if (b.type === 'text') return <span key={i}>{b.text}</span>
+          if (b.type === 'text') return <UserText key={i} text={b.text} blocks={item.blocks} />
           if (b.type === 'image') return <img key={i} src={`data:${b.mimeType};base64,${b.data}`} />
-          if (b.type === 'resource_link' || b.type === 'resource')
-            return (
-              <span key={i} className="pill accent" style={{ margin: '2px 4px 2px 0' }}>
-                @{b.name || b.resource?.uri?.split('/').pop()}
-              </span>
-            )
+          if (b.type === 'resource_link' || b.type === 'resource') return filePill(b.name || b.resource?.uri?.split('/').pop(), i, (b.uri || b.resource?.uri)?.replace(/^file:\/\//, ''))
           return <span key={i}>[{b.type}]</span>
         })}
       </div>
@@ -64,7 +92,7 @@ function UserMsg({ item, session }: { item: Extract<Item, { kind: 'user' }>; ses
 const Thought = memo(function Thought({ id, text: full, live }: { id: string; text: string; live: boolean }) {
   const t = useT()
   const show = useStore((s) => s.prefs?.showThoughts ?? true)
-  const { text, active } = useSmoothText(id, full, live)
+  const { text } = useSmoothText(id, full, live)
   if (!show) return null
   return (
     <details className="thought" open={live}>
@@ -73,14 +101,14 @@ const Thought = memo(function Thought({ id, text: full, live }: { id: string; te
         <span className={live ? 'shimmer' : ''}>{live ? t('Thinking') : t('Thought')}</span>
         <ChevronRight size={12} />
       </summary>
-      <div className="thought-body">{active ? fadeTokens(text).map((w, i) => (w.space ? w.t : <span key={i} className="fw">{w.t}</span>)) : text}</div>
+      <div className="thought-body">{text}</div>
     </details>
   )
 })
 
 function AgentMsg({ item, session, last }: { item: Extract<Item, { kind: 'agent' }>; session: SessionState; last: boolean }) {
   const live = last && session.running
-  const { text, active } = useSmoothText(item.id, item.text, live)
+  const { text, active } = useSmoothText(item.id, stripSteerNotes(item.text), live)
   return (
     <div className="msg-agent">
       {text && <Markdown text={text} streaming={active} />}
@@ -93,7 +121,7 @@ function AgentMsg({ item, session, last }: { item: Extract<Item, { kind: 'agent'
       )}
       {!active && item.text && (
         <div className="msg-actions">
-          <CopyBtn text={item.text} />
+          <CopyBtn text={stripSteerNotes(item.text)} />
         </div>
       )}
     </div>
@@ -243,7 +271,8 @@ export function groupTurns(items: Item[]): TurnGroup[] {
   const out: TurnGroup[] = []
   let cur: TurnGroup = { key: 'start', body: [] }
   for (const it of items) {
-    if (it.kind === 'user') {
+    // A message sent mid-turn belongs to that turn.
+    if (it.kind === 'user' && !it.steer) {
       if (cur.user || cur.body.length || cur.end) out.push(cur)
       cur = { key: it.id, user: it, body: [] }
     } else if (it.kind === 'turn') cur.end = it
@@ -334,14 +363,35 @@ function TurnView({ group, session, live }: { group: TurnGroup; session: Session
   )
 }
 
+/** Turns rendered at first; scrolling up adds this many more each time. */
+const PAGE = 10
+
 export function Transcript({ session }: { session: SessionState }) {
   const t = useT()
   const ref = useRef<HTMLDivElement>(null)
   const stick = useRef(true)
+  const [limit, setLimit] = useState(PAGE)
+  // Distance from the bottom to keep while earlier turns are added above.
+  const anchor = useRef<number | null>(null)
+
+  const groups = groupTurns(session.items)
+  const hidden = Math.max(0, groups.length - limit)
+  const more = () => {
+    const el = ref.current
+    if (!el || anchor.current !== null) return
+    anchor.current = el.scrollHeight - el.scrollTop
+    setLimit((l) => l + PAGE)
+  }
 
   useLayoutEffect(() => {
     const el = ref.current
-    if (el && stick.current) el.scrollTop = el.scrollHeight
+    if (!el) return
+    if (anchor.current !== null) {
+      el.scrollTop = el.scrollHeight - anchor.current
+      anchor.current = null
+    } else if (stick.current) el.scrollTop = el.scrollHeight
+    // Too little to scroll: there is no scrolling up to ask for more.
+    if (hidden && el.scrollHeight <= el.clientHeight + 200) more()
   })
 
   // Text reveals inside each message without re-rendering the transcript,
@@ -351,7 +401,7 @@ export function Transcript({ session }: { session: SessionState }) {
     const col = el?.firstElementChild
     if (!el || !col) return
     const ro = new ResizeObserver(() => {
-      if (stick.current) el.scrollTop = el.scrollHeight
+      if (stick.current && anchor.current === null) el.scrollTop = el.scrollHeight
     })
     ro.observe(col)
     return () => ro.disconnect()
@@ -359,6 +409,7 @@ export function Transcript({ session }: { session: SessionState }) {
 
   useEffect(() => {
     stick.current = true
+    setLimit(PAGE)
   }, [session.id])
 
   return (
@@ -368,6 +419,7 @@ export function Transcript({ session }: { session: SessionState }) {
       onScroll={(e) => {
         const el = e.currentTarget
         stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80
+        if (hidden && el.scrollTop < 400) more()
       }}
     >
       <div className="column">
@@ -376,8 +428,13 @@ export function Transcript({ session }: { session: SessionState }) {
             <Spinner size={12} /> {t('Loading session…')}
           </div>
         )}
-        {groupTurns(session.items).map((g, i, all) => (
-          <TurnView key={g.key} group={g} session={session} live={session.running && i === all.length - 1} />
+        {hidden > 0 && (
+          <button className="btn sm ghost" style={{ alignSelf: 'center', margin: '4px auto 12px', display: 'flex' }} onClick={more}>
+            {t('Show earlier messages')}
+          </button>
+        )}
+        {groups.slice(hidden).map((g, i, shown) => (
+          <TurnView key={g.key} group={g} session={session} live={session.running && i === shown.length - 1} />
         ))}
         {session.running && <Working session={session} />}
       </div>

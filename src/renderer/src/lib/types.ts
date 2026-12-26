@@ -79,8 +79,18 @@ export interface ToolState {
   permission?: PendingPermission
 }
 
+/**
+ * A message sent while a turn runs. kiro-cli queues it and hands it to the
+ * agent at its next step. `sending` until kiro-cli accepts it, `queued` until
+ * it reaches the agent, then `delivered`. `dropped` if the turn was stopped first.
+ */
+export interface SteerState {
+  id?: string
+  state: 'sending' | 'queued' | 'delivered' | 'dropped'
+}
+
 export type Item =
-  | { kind: 'user'; id: string; blocks: ContentBlock[]; messageId?: string; local?: boolean }
+  | { kind: 'user'; id: string; blocks: ContentBlock[]; messageId?: string; local?: boolean; steer?: SteerState }
   | { kind: 'agent'; id: string; text: string; messageId?: string; extra?: ContentBlock[] }
   | { kind: 'thought'; id: string; text: string; messageId?: string }
   | { kind: 'tool'; id: string; tool: ToolState }

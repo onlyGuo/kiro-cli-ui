@@ -1,4 +1,5 @@
 import {
+  BriefcaseBusiness,
   ChevronRight,
   Copy,
   Folder,
@@ -22,9 +23,9 @@ import { useEffect, useState } from 'react'
 import type { ApprovalPreset, WorkspacePref } from '../../../shared/ipc'
 import { api, basename, relTime } from '../lib/api'
 import { deleteSession, loadSession, newChat, refreshList, removeWorkspace, renameSession, setTrust, updateWorkspace } from '../lib/client'
+import { employeeSessions, needsUser } from '../lib/employees'
 import { set, toast, useStore, type SessionSummary } from '../lib/store'
 import { pickWorkspace } from '../views/ChatView'
-import { skinOf } from '../lib/skins'
 import { Dropdown, Field, Modal, Seg, Spinner, Switch } from './ui'
 import { useT } from '../lib/i18n'
 
@@ -98,6 +99,7 @@ function WorkspaceGroup({ ws }: { ws: WorkspacePref }) {
   const { path, name, trust } = ws
   const list = useStore((s) => s.lists[path])
   const current = useStore((s) => s.activeCwd === path)
+  const employees = useStore((s) => s.employees)
   const [open, setOpen] = useState(current)
   const [showAll, setShowAll] = useState(false)
   const [menu, setMenu] = useState(false)
@@ -110,7 +112,9 @@ function WorkspaceGroup({ ws }: { ws: WorkspacePref }) {
     if (open && !list) refreshList(path)
   }, [open]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const items = list?.items || []
+  // Digital employee sessions are shown with their employee.
+  const hidden = employeeSessions(employees)
+  const items = (list?.items || []).filter((s) => !hidden.has(s.sessionId))
   const shown = showAll ? items : items.slice(0, 8)
   return (
     <div className="ws">
@@ -287,30 +291,13 @@ function ProjectSettings({ ws, onClose }: { ws: WorkspacePref; onClose: () => vo
   )
 }
 
-/** A banner that cycles through the skin's mottos, if it has any. */
-function SkinSlogan() {
-  const slogans = skinOf(useStore((s) => s.prefs?.skin)).slogans
-  const [i, setI] = useState(0)
-  useEffect(() => {
-    if (!slogans?.length) return
-    const id = setInterval(() => setI((x) => x + 1), 8000)
-    return () => clearInterval(id)
-  }, [slogans])
-  if (!slogans?.length) return null
-  const text = slogans[i % slogans.length]
-  return (
-    <div className="skin-slogan" aria-hidden>
-      <span key={text}>{text}</span>
-    </div>
-  )
-}
-
 export function Sidebar() {
   const t = useT()
   const workspaces = useStore((s) => s.prefs?.workspaces || [])
   const view = useStore((s) => s.view)
   const tab = useStore((s) => s.settingsTab)
   const activeCwd = useStore((s) => s.activeCwd)
+  const waiting = useStore((s) => s.employees.filter(needsUser).length)
   const sorted = [...workspaces].sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || b.lastOpened - a.lastOpened)
   return (
     <aside className="sidebar">
@@ -328,6 +315,15 @@ export function Sidebar() {
         <button className="nav-item" onClick={pickWorkspace}>
           <FolderPlus size={15} /> {t('Open folder…')}
         </button>
+        <button className={`nav-item ${view === 'employees' ? 'active' : ''}`} onClick={() => set({ view: 'employees' })}>
+          <BriefcaseBusiness size={15} /> {t('Digital employees')}
+          <span className="spacer" />
+          {waiting > 0 && (
+            <span className="badge" title={t('{n} need you', { n: waiting })}>
+              {waiting}
+            </span>
+          )}
+        </button>
       </div>
       <div className="sidebar-scroll">
         <div className="menu-group" style={{ paddingLeft: 8 }}>
@@ -338,7 +334,6 @@ export function Sidebar() {
           <WorkspaceGroup key={w.path} ws={w} />
         ))}
       </div>
-      <SkinSlogan />
       <div className="sidebar-bottom">
         <button className={`nav-item ${view === 'terminal' ? 'active' : ''}`} onClick={() => set({ view: view === 'terminal' ? 'chat' : 'terminal' })}>
           <SquareTerminal size={15} /> {t('Terminal')}

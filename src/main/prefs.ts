@@ -7,8 +7,6 @@ const DEFAULTS: Prefs = {
   cliPath: null,
   language: 'system',
   theme: 'system',
-  skin: 'none',
-  skinMotion: true,
   workspaces: [],
   approvalPreset: 'ask',
   sandbox: 'default',

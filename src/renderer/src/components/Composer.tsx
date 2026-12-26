@@ -22,11 +22,11 @@ import type { ApprovalPreset } from '../../../shared/ipc'
 import { api, basename } from '../lib/api'
 import { cancelTurn, caps, removeQueued, sendPrompt, setConfig, setMode, updateWorkspace } from '../lib/client'
 import { effortOption, flatOptions, modelOption, modeOption, paletteEntries, runSlash, type PaletteEntry } from '../lib/commands'
-import { describeBlock } from '../lib/session'
+import { attachNote, describeBlock } from '../lib/session'
 import { set, toast, useStore } from '../lib/store'
 import type { ConfigOption, ContentBlock, SessionState } from '../lib/types'
 import { ContextRing, Dropdown, Popover, Switch, type MenuEntry } from './ui'
-import { tk, useT, useTc } from '../lib/i18n'
+import { tk, useT, useTc, type TFn } from '../lib/i18n'
 
 interface ImageAttachment {
   id: string
@@ -174,13 +174,33 @@ function OptionRow({ session, option }: { session: SessionState; option: ConfigO
   )
 }
 
+const OFFICE = /\.(pptx|docx|xlsx)$/i
+
+/**
+ * The prompt block for a file. The agent reads Office files as zip bytes, so
+ * their text goes along as embedded context; other files are linked.
+ */
+async function fileBlock(l: { path: string; name: string }, t: TFn): Promise<ContentBlock> {
+  const link: ContentBlock = { type: 'resource_link', uri: 'file://' + l.path, name: l.name }
+  if (!OFFICE.test(l.path)) return link
+  const r = await api.fs.extractText(l.path)
+  if (!r.ok || !r.result) {
+    toast(t('Could not read the text of {name}: {error}', { name: l.name, error: r.ok ? '' : r.error.message }), 'warning')
+    return link
+  }
+  const head = `Text extracted from ${l.path}${r.result.truncated ? ' (truncated)' : ''}:\n\n`
+  return { type: 'resource', resource: { uri: 'file://' + l.path, mimeType: 'text/plain', text: head + r.result.text } }
+}
+
 export function Composer({ session }: { session: SessionState }) {
   const t = useT()
   const tc = useTc()
   const prefs = useStore((s) => s.prefs)
   const [text, setText] = useState('')
   const [images, setImages] = useState<ImageAttachment[]>([])
-  const [links, setLinks] = useState<{ path: string; name: string }[]>([])
+  // `attached` files came from a drop, paste or the picker; the rest are @mentions.
+  const [links, setLinks] = useState<{ path: string; name: string; attached?: boolean }[]>([])
+  const [dragging, setDragging] = useState(false)
   const [expanded, setExpanded] = useState(false)
   const [popupSel, setPopupSel] = useState(0)
   const [caret, setCaret] = useState(0)
@@ -216,11 +236,51 @@ export function Composer({ session }: { session: SessionState }) {
       }
       for (const f of others) {
         const p = api.fs.pathForFile(f)
-        if (p) setLinks((x) => (x.some((l) => l.path === p) ? x : [...x, { path: p, name: basename(p) }]))
+        if (p) setLinks((x) => (x.some((l) => l.path === p) ? x : [...x, { path: p, name: basename(p), attached: true }]))
+        else toast(t('Could not get the path of {name}.', { name: f.name }), 'warning')
       }
     },
     [supportsImages, t]
   )
+
+  // Files can be dropped anywhere in the window, not only on the composer.
+  useEffect(() => {
+    let depth = 0
+    const files = (e: DragEvent) => !!e.dataTransfer?.types.includes('Files')
+    const enter = (e: DragEvent) => {
+      if (!files(e)) return
+      depth++
+      setDragging(true)
+    }
+    const leave = (e: DragEvent) => {
+      if (!files(e)) return
+      depth = Math.max(0, depth - 1)
+      if (!depth) setDragging(false)
+    }
+    const over = (e: DragEvent) => {
+      if (!files(e)) return
+      e.preventDefault()
+      e.dataTransfer!.dropEffect = 'copy'
+    }
+    const drop = (e: DragEvent) => {
+      if (!files(e)) return
+      e.preventDefault()
+      depth = 0
+      setDragging(false)
+      addImages([...e.dataTransfer!.files])
+      ta.current?.focus()
+    }
+    window.addEventListener('dragenter', enter)
+    window.addEventListener('dragleave', leave)
+    window.addEventListener('dragover', over)
+    window.addEventListener('drop', drop)
+    return () => {
+      window.removeEventListener('dragenter', enter)
+      window.removeEventListener('dragleave', leave)
+      window.removeEventListener('dragover', over)
+      window.removeEventListener('drop', drop)
+    }
+  }, [addImages])
 
   useEffect(() => {
     const onPicker = (e: Event) => setOpenId((e as CustomEvent).detail)
@@ -330,8 +390,12 @@ export function Composer({ session }: { session: SessionState }) {
       if (await runSlash(session, trimmed)) return
     }
     const blocks: ContentBlock[] = []
-    if (trimmed) blocks.push({ type: 'text', text: trimmed })
-    for (const l of links) blocks.push({ type: 'resource_link', uri: 'file://' + l.path, name: l.name })
+    // Name attached files in the text too, so the agent knows their paths
+    // even if it ignores resource links.
+    const notes = links.filter((l) => l.attached).map((l) => attachNote(l.path))
+    const body = [trimmed, notes.join('\n')].filter(Boolean).join('\n\n')
+    if (body) blocks.push({ type: 'text', text: body })
+    for (const l of links) blocks.push(await fileBlock(l, t))
     for (const im of images) blocks.push({ type: 'image', mimeType: im.mimeType, data: im.data })
     setText('')
     setImages([])
@@ -473,13 +537,9 @@ export function Composer({ session }: { session: SessionState }) {
         </div>
       )}
       <div
-        className={`composer ${expanded ? 'expanded' : ''}`}
-        onDragOver={(e) => e.preventDefault()}
-        onDrop={(e) => {
-          e.preventDefault()
-          addImages([...e.dataTransfer.files])
-        }}
+        className={`composer ${expanded ? 'expanded' : ''} ${dragging ? 'drop-target' : ''}`}
       >
+        {dragging && <div className="drop-hint">{t('Drop files to attach')}</div>}
         {popup && (
           <div className="popover up" style={{ left: 8, right: 8, maxWidth: 'none' }}>
             {popup === 'slash' &&
@@ -535,7 +595,7 @@ export function Composer({ session }: { session: SessionState }) {
           ref={ta}
           rows={1}
           value={text}
-          placeholder={session.running ? t('Send a follow-up (queued for the running turn)…') : t('Ask Kiro anything. / for commands, @ for files')}
+          placeholder={session.running ? t('Add to the running task; the agent reads it at its next step…') : t('Ask Kiro anything. / for commands, @ for files')}
           onChange={(e) => {
             setText(e.target.value)
             setCaret(e.target.selectionStart)

@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
+import type { ConfirmOptions, Employee, EmployeeEvent } from '../shared/employee'
 import type {
   AcpEvent,
   CliInfo,
@@ -83,7 +84,8 @@ const api = {
     trash: (p: string): Promise<RpcResult<null>> => ipcRenderer.invoke('fs:trash', p),
     workspaceFiles: (cwd: string): Promise<string[]> => ipcRenderer.invoke('fs:workspaceFiles', cwd),
     globalDir: (): Promise<string> => ipcRenderer.invoke('fs:globalDir'),
-    pathForFile: (f: File): string => webUtils.getPathForFile(f)
+    pathForFile: (f: File): string => webUtils.getPathForFile(f),
+    extractText: (p: string): Promise<RpcResult<{ text: string; truncated: boolean } | null>> => ipcRenderer.invoke('fs:extractText', p)
   },
   dialog: {
     pickFolder: (): Promise<string | null> => ipcRenderer.invoke('dialog:pickFolder'),
@@ -95,9 +97,6 @@ const api = {
   shell: {
     openExternal: (url: string): Promise<void> => ipcRenderer.invoke('shell:openExternal', url),
     reveal: (p: string): Promise<void> => ipcRenderer.invoke('shell:reveal', p)
-  },
-  window: {
-    vibrancy: (on: boolean): Promise<boolean> => ipcRenderer.invoke('window:vibrancy', on)
   },
   computer: {
     server: (): Promise<McpServerSpec | null> => ipcRenderer.invoke('computer:server'),
@@ -111,6 +110,27 @@ const api = {
     kill: (id: string) => ipcRenderer.send('pty:kill', id),
     onData: (cb: (p: { id: string; data: string }) => void) => on('pty:data', cb),
     onExit: (cb: (p: { id: string; code: number }) => void) => on('pty:exit', cb)
+  },
+  employee: {
+    list: (): Promise<RpcResult<Employee[]>> => ipcRenderer.invoke('employee:list'),
+    // Both answer with an event, in order with the live updates. transcript also
+    // subscribes this window to the work session until unwatch.
+    chat: (id: string): Promise<RpcResult<void>> => ipcRenderer.invoke('employee:chat', id),
+    transcript: (id: string): Promise<RpcResult<void>> => ipcRenderer.invoke('employee:transcript', id),
+    unwatch: (id: string): Promise<RpcResult<void>> => ipcRenderer.invoke('employee:unwatch', id),
+    create: (input: { cwd: string; task: string }): Promise<RpcResult<Employee>> => ipcRenderer.invoke('employee:create', input),
+    send: (id: string, text: string): Promise<RpcResult<void>> => ipcRenderer.invoke('employee:send', id, text),
+    confirm: (id: string, options: ConfirmOptions): Promise<RpcResult<Employee>> => ipcRenderer.invoke('employee:confirm', id, options),
+    pause: (id: string): Promise<RpcResult<Employee>> => ipcRenderer.invoke('employee:pause', id),
+    resume: (id: string): Promise<RpcResult<Employee>> => ipcRenderer.invoke('employee:resume', id),
+    stop: (id: string): Promise<RpcResult<Employee>> => ipcRenderer.invoke('employee:stop', id),
+    remove: (id: string): Promise<RpcResult<void>> => ipcRenderer.invoke('employee:remove', id),
+    openWindow: (id: string): Promise<RpcResult<void>> => ipcRenderer.invoke('employee:openWindow', id),
+    showInMain: (id: string): Promise<RpcResult<void>> => ipcRenderer.invoke('employee:showInMain', id),
+    /** Keeps the calling employee window on top. */
+    setPinned: (on: boolean): Promise<RpcResult<void>> => ipcRenderer.invoke('employee:setPinned', on),
+    onEvent: (cb: (e: EmployeeEvent) => void) => on('employee:event', cb),
+    onShow: (cb: (id: string) => void) => on('employee:show', cb)
   },
   onMenu: (cb: (a: MenuAction) => void) => on('menu', cb)
 }

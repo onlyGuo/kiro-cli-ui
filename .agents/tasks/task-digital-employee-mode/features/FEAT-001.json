@@ -1,0 +1,24 @@
+{
+  "id": "FEAT-001",
+  "type": "chore",
+  "description": "Environment baseline: confirm the existing tree (including uncommitted work) type-checks, tests, builds and passes e2e before any change.",
+  "status": "completed",
+  "steps": [
+    "In /Users/xiatian/projects/GitHub/kiro-cli-ui run `git status --short` and keep the output; do not modify, stash, reset or commit anything.",
+    "Run `npm run typecheck` and `npm test` (expected: 34 tests pass). Run `npm install` only if a module is missing.",
+    "Run `npm run build`, then `node scripts/e2e.mjs /tmp/sc-e2e-baseline` (opens Electron windows with an isolated profile and the mock CLI; it must print 'All steps passed').",
+    "Record the results in this file's findings field. Do not fix unrelated problems; if something fails, set status to blocked with details."
+  ],
+  "acceptance_criteria": [
+    "typecheck, unit tests, build and e2e results are recorded in findings",
+    "`git status --short` is unchanged after this feature"
+  ],
+  "verification": [
+    "npm run typecheck",
+    "npm test",
+    "npm run build",
+    "node scripts/e2e.mjs /tmp/sc-e2e-baseline"
+  ],
+  "blocked_reason": null,
+  "findings": "Baseline on main at 0e204af with the uncommitted work in place (Node 24.15.0). All four checks pass. (1) npm run typecheck: exit 0, no errors. (2) npm test: 34/34 pass, 0 skipped, about 1.4 s. (3) npm run build: exit 0 (out/main/index.js 31.81 kB, out/main/computer-mcp.js 16.58 kB, out/preload/index.cjs 3.68 kB, renderer JS 2259.42 kB, CSS 44.09 kB). (4) node scripts/e2e.mjs /tmp/sc-e2e-baseline: exit 0, 'All steps passed', 16 screenshots, no renderer errors, no leftover Electron or mock processes. Working tree: git status --short identical before and after (21 modified, 14 deleted, 5 untracked entries including .agents/); hashes of git diff HEAD and of the untracked source and test files also identical; no stashes; nothing committed. No npm install was needed. Note for later features: run e2e only with KIRO_CLI_PATH unset (it was unset here), because findCli() in src/main/cli.ts:46 lets that variable override the mock cliPath that e2e writes to prefs.json, which would send prompts to the real CLI."
+}

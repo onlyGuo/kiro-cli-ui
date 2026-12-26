@@ -1,0 +1,27 @@
+{
+  "task_id": "task-digital-employee-mode",
+  "task_description": "Add a 'digital employee' mode to Super Claude: a long-running task agent that asks whether the task is one-time or continuous, wakes on a local schedule/file-change/script trigger (scripts confirmed by the user), can be paused/resumed/stopped without losing progress, answers in a small side chat window while working, and auto-approves tool requests when unattended. Built inside the app (KiroCrew was checked and not reused).",
+  "status": "completed",
+  "feature_order": ["FEAT-001", "FEAT-002", "FEAT-003"],
+  "blocked_reason": null,
+  "verification": {
+    "build": "pass",
+    "tests": "pass",
+    "test_quality": "pass",
+    "summary": "After review fix round 3 the planner re-ran npm run typecheck, npm run build, npm test (96/96, about 4 minutes) and node scripts/e2e.mjs /tmp/sc-e2e-final (all steps passed). No paid turn on the real kiro-cli: steering, cancel, auto-approval, sign-in and turn-limit stop reasons are verified against the mock only."
+  },
+  "review": {
+    "fix_rounds": 3,
+    "verdicts": ["v1 NEEDS_CHANGES (15 items)", "v2 NEEDS_CHANGES (7 items)", "v3 NEEDS_CHANGES (4 items, 1 blocking)"],
+    "note": "All v3 items were fixed (review-response-v3.md), but the 3-pass limit means those last fixes have not had a semantic review.",
+    "remaining_issues": [
+      "The last round of fixes (file batches over 20, Apply after a daily limit, waiting files on Apply, untrusted-content notice) is tested but not semantically reviewed.",
+      "Watched file contents and script output can steer the auto-approving worker; disclosed on the card and README, not mitigated in the worker rules.",
+      "Check scripts run outside kiro-cli permissions.yaml and the sandbox (disclosed).",
+      "Daily credit cap is checked before a run starts, so one long run can exceed it (disclosed).",
+      "If a card change drops a watched path during a run and the app quits before the run ends, the relaunch does not name that run's files.",
+      "npm test now takes about 4 minutes (engine tests use real timers and processes).",
+      "Real kiro-cli behaviour for steering, cancel, approvals, sign-in and turn limits is unverified (no paid turns)."
+    ]
+  }
+}

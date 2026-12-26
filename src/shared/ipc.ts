@@ -49,16 +49,10 @@ export type ApprovalPreset = 'ask' | 'read' | 'auto' | 'full'
 
 export type Language = 'system' | 'zh' | 'en'
 
-export type SkinId = 'none' | 'bamboo' | 'ink' | 'chinese' | 'party' | 'hacker' | 'sakura' | 'rainglass'
-
 export interface Prefs {
   cliPath: string | null
   language: Language
   theme: 'system' | 'dark' | 'light'
-  /** A complete look with its own tone; 'none' follows `theme`. */
-  skin: SkinId
-  /** Animate skin backgrounds (falling petals, rain…). */
-  skinMotion: boolean
   workspaces: WorkspacePref[]
   approvalPreset: ApprovalPreset
   sandbox: 'default' | 'on' | 'off'
