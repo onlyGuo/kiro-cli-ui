@@ -2040,6 +2040,23 @@ pre.out {
   color: var(--fg-3);
   font-size: 12px;
 }
+.emp-source {
+  flex: none;
+  display: flex;
+  padding: 2px 20px 0;
+  font-size: 12px;
+}
+.emp-source button {
+  min-width: 0;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--accent);
+  cursor: pointer;
+}
+.emp-source button:hover {
+  text-decoration: underline;
+}
 .emp-detail > .notice {
   flex: none;
   max-height: 96px;

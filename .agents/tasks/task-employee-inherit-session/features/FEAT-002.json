@@ -1,0 +1,33 @@
+{
+  "id": "FEAT-002",
+  "type": "fix",
+  "description": "Digital employee sessions approve every tool request (user: \"像数字员工这种比较特殊的，应该一律放行。\"), including the front session (side chat), which today rejects shell and writes without the user seeing anything (this caused the 'my file read was rejected' reply). Kept as refusals: kiro-cli's destructive-action safety checks, and a front session whose workspace has been marked untrusted stays read-only (auto-approval in untrusted workspaces is not allowed anywhere in this app). Every refusal tells the model it was the app, not the user, via _meta.kiro.rejectionReason.",
+  "status": "completed",
+  "steps": [
+    "src/main/employee/agent.ts choosePermission(): approve with allow_once (never allow_always) every request for both roles, except: (a) askKind 'question' / 'requirements_question' -> cancelled, unchanged (that is a question for a person, not a permission); (b) the existing safety checks (safety_override askKind, safety-override- toolCallId, persistableConsent false with a reason starting 'This command deletes ') -> reject_once, unchanged. Add a restricted mode (the current front behaviour: this app's MCP tools and fs_read inside the given workspace, everything else reject_once) used only for a front session in an untrusted workspace. Remove the role distinction if it becomes unused.",
+    "Every reject_once answer carries `_meta: { kiro: { rejectionReason } }` on the response object (next to `outcome`; extend PermissionResult). kiro-cli 3.14 then shows the model 'The user rejected this tool call: <reason>', so the reason must say the Super Claude app refused it automatically, not the user, why (safety check, or untrusted workspace = read-only), and what to do instead (do not retry the same call).",
+    "src/main/employee/manager.ts frontSession() permission handler (around line 561): choose full or restricted by `untrusted(e.cwd)` at answer time. Keep the front session's policyPreset ['read-workspace','read-only-shell'] so kiro-cli keeps asking and trust is re-checked on every call. The worker handler is unchanged (it already cancels when untrusted).",
+    "src/main/employee/prompts.ts frontSteering(): replace 'Reading files to understand the task is fine.' with guidance that it may read files and run commands to understand the task and to answer (approved automatically), and still must not do the task or change files itself: those go to the worker with relay_instruction.",
+    "src/renderer/src/views/EmployeesView.tsx NewEmployee modal: 'It asks what it needs to know first. Nothing runs until you confirm its task card.' is no longer accurate. Say instead that the task starts once the card is confirmed and that its tool requests are approved automatically, in the chat too. Update the key in lib/locales/zh.ts (remove the old one).",
+    "README.md 数字员工 > 权限 bullets (and any other line now wrong): both sessions approve automatically; the chat session can read, write and run commands even before Start (its prompt tells it to leave the task to the worker, but nothing enforces it, so content it reads can steer it); untrusted workspace -> chat is read-only; kiro-cli safety checks are still refused and the model is told why.",
+    "test/employee-permissions.test.ts: update to the new behaviour (front approves fs_write, shell, other MCP servers and reads outside the workspace; safety checks still rejected for both with a rejectionReason; questions still cancelled; restricted mode keeps the old path/symlink checks and gives a rejectionReason; no _meta on approvals).",
+    "scripts/mock-kiro-cli.mjs employeeFront(): add test triggers in the user message (for example RUN_SHELL and DELETE_HOME) that send session/request_permission for a shell capability (the latter with persistableConsent false and a 'This command deletes ...' reason) and reply with the chosen option id and any `_meta.kiro.rejectionReason`.",
+    "test/employee.test.ts: side-chat shell request is approved end to end; the destructive one is refused and the reason reaches the agent; after the workspace is marked untrusted in prefs, a side-chat shell request is refused with a reason."
+  ],
+  "acceptance_criteria": [
+    "In a trusted workspace a front-session shell or fs_write permission request is answered with an allow_once option",
+    "A safety-check request is answered reject_once for both sessions, with _meta.kiro.rejectionReason saying the app refused it automatically",
+    "A front session in an untrusted workspace still refuses writes and shell, with a rejectionReason",
+    "No answer ever selects an allow_always option",
+    "frontSteering no longer implies tool calls are restricted to reading, and still keeps task work with the worker",
+    "UI text and README describe the new behaviour; npm test passes including i18n"
+  ],
+  "verification": [
+    "npm run typecheck",
+    "node --test test/employee-permissions.test.ts test/employee.test.ts test/i18n.test.ts",
+    "npm test",
+    "npm run build"
+  ],
+  "blocked_reason": null,
+  "findings": "Done 2026-12-28, uncommitted. choosePermission is now choosePermission(params, readOnlyIn?): the role argument is gone (the Role type is still used by the manager). Front handler passes e.cwd as readOnlyIn when untrusted(e.cwd), checked per call; worker handler calls choosePermission(params). Refusals carry _meta.kiro.rejectionReason. From the 3.14.0 bundle: kiro-cli reads it only for a selected reject_once option, and its infrastructure safety block (safety_override) ignores it and gives the model its own message. No stale-connection check was added to the front handler: AgentClient.close() ends stdin at once, so a late answer cannot reach kiro-cli. employee-mcp.ts 'Nothing runs until they review it and press Start' was left as is (it refers to the task card). Mock front: RUN_SHELL / DELETE_HOME in a message or intake task trigger a shell permission request, so avoid those words in other tests. Also updated README step 3 and the sandbox bullet (both sessions). Verification: typecheck pass; permissions + employee + i18n tests 56/56; npm test 97/97 (240 s); build pass; node scripts/e2e.mjs /tmp/sc-e2e-feat002 all steps passed; no stray processes, installed Super Claude.app left running. The installed app still has the old behaviour until a new build is installed."
+}

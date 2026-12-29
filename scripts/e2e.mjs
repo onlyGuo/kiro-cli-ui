@@ -100,6 +100,21 @@ await step('prompt and approval', async () => {
   await page.keyboard.press('Enter')
   await page.locator('.perm').waitFor({ timeout: 10000 })
   await shot('03-permission')
+  // A running session's history is still being written: it cannot be hired from.
+  const row = page.locator('.sess', { hasText: 'Make the greeting friendlier' })
+  const runningId = await row.getAttribute('title')
+  await row.hover()
+  await row.locator('.sess-actions button').click()
+  await page.locator('.popover .menu-item', { hasText: 'Delete' }).waitFor()
+  if (await page.locator('.popover .menu-item', { hasText: 'Hand to a digital employee…' }).count()) throw new Error('a running session is offered for hire')
+  await page.keyboard.press('Escape')
+  await page.locator('.sidebar .nav-item', { hasText: 'Digital employees' }).click()
+  await page.getByRole('button', { name: 'New digital employee' }).click()
+  const option = page.locator(`#emp-source option[value="${runningId}"]`)
+  await option.waitFor({ state: 'attached' })
+  if (!(await option.isDisabled()) || !(await option.textContent()).includes('running')) throw new Error('a running session can be chosen')
+  await page.keyboard.press('Escape')
+  await page.locator('button[title="Back to chat"]:visible').click()
   await page.locator('.perm button', { hasText: 'Allow' }).first().click()
   await page.getByText('Done. I updated').waitFor({ timeout: 10000 })
   const toggle = page.locator('.steps-toggle', { hasText: '3 steps' })
@@ -272,6 +287,77 @@ const pill = (p, text) => p.locator('.emp-title .pill', { hasText: text })
 const tab = (p, name) => p.locator('.emp-tabs button', { hasText: name }).click()
 let small
 
+// The chat session made above, which an employee is hired from.
+let chatId
+
+await step('hire an employee from a chat session', async () => {
+  const row = page.locator('.sess', { hasText: 'Make the greeting friendlier' })
+  chatId = await row.getAttribute('title')
+  const chooseFromSidebar = async () => {
+    await row.hover()
+    await row.locator('.sess-actions button').click()
+    await page.locator('.popover .menu-item', { hasText: 'Hand to a digital employee…' }).click()
+    await page.locator('.modal').getByText('It gets a copy of this session', { exact: false }).waitFor()
+    const chosen = [await page.locator('#emp-workspace').inputValue(), await page.locator('#emp-source').inputValue()]
+    if (chosen[0] !== ws || chosen[1] !== chatId) throw new Error(`preselected ${chosen.join(', ')}`)
+  }
+  const create = page.locator('.modal').getByRole('button', { name: 'Create' })
+
+  // Cancel while the session is being copied: nobody is hired and no copy is left.
+  const sessionFiles = () => readdirSync(join(base, 'super-claude-mock', 'sessions')).sort().join()
+  await chooseFromSidebar()
+  await page.locator('#emp-task').fill('one-time: never mind')
+  const before = sessionFiles()
+  await app.evaluate(() => (process.env.MOCK_SECOND_FORK = 'slow'))
+  await create.click()
+  await until('the first copy', () => sessionFiles() !== before)
+  await page.locator('.modal').getByRole('button', { name: 'Cancel' }).click()
+  await page.locator('.modal').waitFor({ state: 'detached' })
+  await until('the copies to go', () => sessionFiles() === before)
+  await page.waitForTimeout(500)
+  if (records().length) throw new Error('the cancelled hire went through')
+  await page.getByText('Hire a digital employee').waitFor()
+  await app.evaluate(() => delete process.env.MOCK_SECOND_FORK)
+
+  await chooseFromSidebar()
+  await page.locator('#emp-task').fill('one-time: carry on with this session')
+  await shot('employee-00-from-session')
+  await create.click()
+  await page.locator('.emp-line', { hasText: 'Inherited the session: Make the greeting friendlier' }).waitFor()
+  await page.locator('.task-card.pending').waitFor()
+  await shot('employee-00a-inherited')
+  if (records()[0].source?.sessionId !== chatId) throw new Error(`source ${JSON.stringify(records()[0].source)}`)
+
+  await page.evaluate(() => window.kiro.prefs.set({ language: 'zh' }))
+  await page.reload()
+  await page.locator('.sidebar .nav-item', { hasText: '数字员工' }).click()
+  await page.locator('.task-card.pending').waitFor()
+  await page.locator('.emp-line', { hasText: '已继承会话：Make the greeting friendlier' }).waitFor()
+  await shot('employee-00b-inherited-zh')
+  await page.evaluate(() => window.kiro.prefs.set({ language: 'en' }))
+  await page.reload()
+
+  // The header leads back to the original session, which is as it was. One that
+  // is gone is said to be gone, not opened as an empty chat.
+  await page.locator('.sidebar .nav-item', { hasText: 'Digital employees' }).click()
+  const link = page.locator('.emp-source button', { hasText: 'Inherited from: Make the greeting friendlier' })
+  const chatFile = join(base, 'super-claude-mock', 'sessions', `${chatId}.json`)
+  renameSync(chatFile, `${chatFile}.gone`)
+  await link.click()
+  await page.locator('.toast', { hasText: 'That session no longer exists' }).waitFor()
+  await shot('employee-00c-source-gone')
+  renameSync(`${chatFile}.gone`, chatFile)
+  await link.click()
+  await page.locator('.msg-user', { hasText: 'Make the greeting friendlier' }).waitFor()
+  await page.locator('.msg-agent', { hasText: 'Done. I updated' }).waitFor()
+  if (await page.locator('.msg-user').count() !== 1) throw new Error('the original session got more messages')
+
+  // Without it, the steps below start with no employees.
+  await page.locator('.sidebar .nav-item', { hasText: 'Digital employees' }).click()
+  await page.getByTitle('Delete', { exact: true }).click()
+  await page.getByText('Hire a digital employee').waitFor()
+})
+
 await step('employee intake', async () => {
   await page.locator('.sidebar .nav-item', { hasText: 'Digital employees' }).click()
   await page.getByText('Hire a digital employee').waitFor()
@@ -347,6 +433,25 @@ await step('small chat window', async () => {
   await say(small, 'what is the progress?')
   await small.locator('.emp-chat .msg-agent', { hasText: 'Here is where things stand.' }).waitFor({ timeout: 15000 })
   await shot('employee-08-small-window', small)
+
+  // A reply that keeps running commands can be stopped, by button or Escape.
+  const stopped = small.locator('.emp-line', { hasText: 'Reply stopped' })
+  await say(small, 'LONG_REPLY')
+  await small.locator('.emp-chat .msg-agent', { hasText: 'Working on it.' }).waitFor({ timeout: 15000 })
+  // Stop stays while something is typed, next to Send.
+  await chatInput(small).fill('one more thing')
+  const clippedButtons = await small.evaluate(() => [...document.querySelectorAll('.emp-composer button')].filter((b) => b.getBoundingClientRect().right > innerWidth).length)
+  if (clippedButtons || (await small.locator('.emp-composer button').count()) !== 2) throw new Error('expected Stop and Send')
+  await shot('employee-08a-stop-reply', small)
+  await chatInput(small).fill('')
+  await small.getByTitle('Stop (Esc)', { exact: true }).click()
+  await stopped.waitFor()
+  await small.locator('.emp-composer .send.stop').waitFor({ state: 'detached' })
+  await say(small, 'LONG_REPLY')
+  await small.locator('.emp-composer .send.stop').waitFor()
+  await chatInput(small).press('Escape')
+  await stopped.nth(1).waitFor()
+  await small.locator('.emp-composer .send.stop').waitFor({ state: 'detached' })
 
   const onTop = () => native(small, (w) => w.isAlwaysOnTop())
   if (!(await onTop())) throw new Error('the small window should stay on top')
@@ -464,8 +569,15 @@ await step('employees in Chinese', async () => {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [dir] })
   }, folder)
   await main.getByRole('button', { name: '新建数字员工' }).click()
+  // A chosen session says what is copied, and another workspace drops the choice.
+  const source = main.locator('#emp-source')
+  await source.locator(`option[value="${chatId}"]`).waitFor({ state: 'attached' })
+  await source.selectOption(chatId)
+  await main.locator('.modal').getByText('它拿到的是这个会话当前内容的副本', { exact: false }).waitFor()
+  await shot('employee-zh-04a-from-session', main)
   await main.getByRole('button', { name: '选择文件夹…' }).click()
   await until('the folder to be selected', async () => (await main.locator('#emp-workspace').inputValue()) === folder)
+  if (await source.inputValue()) throw new Error('the session choice survived a change of workspace')
   await main.locator('#emp-task').fill('持续监控：用 script 检查 flag.txt，里面有内容就处理掉')
   await main.locator('.modal').getByRole('button', { name: '创建' }).click()
   await main.locator('.task-card.pending .task-script').waitFor()

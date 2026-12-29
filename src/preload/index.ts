@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
-import type { ConfirmOptions, Employee, EmployeeEvent } from '../shared/employee'
+import type { ConfirmOptions, CreateInput, Employee, EmployeeEvent } from '../shared/employee'
 import type {
   AcpEvent,
   CliInfo,
@@ -118,12 +118,16 @@ const api = {
     chat: (id: string): Promise<RpcResult<void>> => ipcRenderer.invoke('employee:chat', id),
     transcript: (id: string): Promise<RpcResult<void>> => ipcRenderer.invoke('employee:transcript', id),
     unwatch: (id: string): Promise<RpcResult<void>> => ipcRenderer.invoke('employee:unwatch', id),
-    create: (input: { cwd: string; task: string }): Promise<RpcResult<Employee>> => ipcRenderer.invoke('employee:create', input),
+    /** `token` names this hire for cancelCreate. */
+    create: (input: CreateInput, token: string): Promise<RpcResult<Employee>> => ipcRenderer.invoke('employee:create', input, token),
+    cancelCreate: (token: string): Promise<RpcResult<void>> => ipcRenderer.invoke('employee:cancelCreate', token),
     send: (id: string, text: string): Promise<RpcResult<void>> => ipcRenderer.invoke('employee:send', id, text),
     confirm: (id: string, options: ConfirmOptions): Promise<RpcResult<Employee>> => ipcRenderer.invoke('employee:confirm', id, options),
     pause: (id: string): Promise<RpcResult<Employee>> => ipcRenderer.invoke('employee:pause', id),
     resume: (id: string): Promise<RpcResult<Employee>> => ipcRenderer.invoke('employee:resume', id),
     stop: (id: string): Promise<RpcResult<Employee>> => ipcRenderer.invoke('employee:stop', id),
+    /** Stops the reply being written in the side chat. */
+    stopReply: (id: string): Promise<RpcResult<void>> => ipcRenderer.invoke('employee:stopReply', id),
     remove: (id: string): Promise<RpcResult<void>> => ipcRenderer.invoke('employee:remove', id),
     openWindow: (id: string): Promise<RpcResult<void>> => ipcRenderer.invoke('employee:openWindow', id),
     showInMain: (id: string): Promise<RpcResult<void>> => ipcRenderer.invoke('employee:showInMain', id),

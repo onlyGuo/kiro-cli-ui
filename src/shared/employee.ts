@@ -71,12 +71,28 @@ export interface PlanStep {
   priority?: string
 }
 
+/** The chat session an employee was hired from. */
+export interface SourceSession {
+  sessionId: string
+  title: string
+}
+
+/** What the user gives to hire an employee. */
+export interface CreateInput {
+  cwd: string
+  task: string
+  /** A chat session of the workspace whose history the employee starts with. */
+  source?: { sessionId: string; title?: string }
+}
+
 export interface Employee {
   id: string
   cwd: string
   name: string
   createdAt: number
   updatedAt: number
+  /** Both of its sessions began as copies of this one. */
+  source?: SourceSession
   phase: Phase
   pauseReason?: PauseReason
   card?: TaskCard
@@ -105,6 +121,7 @@ export interface Employee {
 }
 
 export type SystemCode =
+  | 'inherited'
   | 'relayed'
   | 'delivered'
   | 'proposal'
@@ -112,6 +129,7 @@ export type SystemCode =
   | 'paused'
   | 'resumed'
   | 'stopped'
+  | 'interrupted'
   | 'finished'
   | 'question'
   | 'report'
@@ -126,7 +144,9 @@ export type SystemCode =
  * 'daily-credit-limit', 'continuation-limit', 'cut-off', 'refusal',
  * 'not-running', 'untrusted' and 'resume-needs-button', which the UI
  * translates. For 'signin' it names what needs a sign-in; for 'watch' it is
- * '<problem>:<path>'.
+ * '<problem>:<path>'; for 'inherited' it is the source session's title; for
+ * 'interrupted' (a reply that was stopped) it is 'untrusted' when the workspace
+ * losing its trust stopped it.
  */
 export type ChatEntry = { id: string; at: number } & (
   | { role: 'user'; text: string }

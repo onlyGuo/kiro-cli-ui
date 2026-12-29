@@ -35,7 +35,13 @@ const EXTRA = [
   'The message is empty',
   'There is no task card to confirm',
   'The task card changed. Check it and confirm again.',
-  'Unknown digital employee'
+  'Unknown digital employee',
+  'Invalid session to continue from',
+  'That session belongs to a digital employee',
+  'That session has no messages to inherit yet',
+  'That session no longer exists',
+  'This kiro-cli cannot copy sessions, so a digital employee cannot continue from one',
+  'Copying the session took too long'
 ]
 
 function files(dir: string): string[] {

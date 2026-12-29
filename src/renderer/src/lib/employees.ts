@@ -2,7 +2,7 @@
 // the engine's state reads. The engine runs in the main process; this only
 // mirrors it.
 
-import { displayStatus, type ChatEntry, type ConfirmOptions, type Employee, type EmployeeEvent, type WatchProblem } from '../../../shared/employee'
+import { displayStatus, type ChatEntry, type ConfirmOptions, type CreateInput, type Employee, type EmployeeEvent, type WatchProblem } from '../../../shared/employee'
 import type { RpcResult } from '../../../shared/ipc'
 import { api } from './api'
 import { t, tk, type Lang, type TFn } from './i18n'
@@ -101,10 +101,30 @@ export function startEmployees() {
 // ---------------------------------------------------------------------------
 // Actions
 
-export async function createEmployee(cwd: string, task: string): Promise<boolean> {
-  const r = await call(api.employee.create({ cwd, task }))
+// Names each hire, for cancelling it.
+let hires = 0
+
+/** Aborting `signal` cancels the hire. */
+export async function createEmployee(cwd: string, task: string, source?: CreateInput['source'], signal?: AbortSignal): Promise<boolean> {
+  const token = String(++hires)
+  const cancel = () => void call(api.employee.cancelCreate(token))
+  signal?.addEventListener('abort', cancel)
+  const r = await api.employee.create({ cwd, task, source }, token)
+  signal?.removeEventListener('abort', cancel)
+  if (signal?.aborted) {
+    // Hired before the cancel got there: take it back.
+    if (r.ok) void call(api.employee.remove(r.result.id))
+    return false
+  }
   if (r.ok) set((s) => ({ employees: newest(s.employees, r.result), employeeId: r.result.id }))
+  else toast(createError(r.error.message), 'error')
   return r.ok
+}
+
+/** The engine's error for a failed copy ends with kiro-cli's own words. */
+function createError(message: string): string {
+  const copy = 'Could not copy the session: '
+  return message.startsWith(copy) ? t('Could not copy the session: {error}', { error: message.slice(copy.length) }) : t(message)
 }
 
 export async function sendToEmployee(id: string, text: string): Promise<boolean> {
@@ -125,6 +145,11 @@ export function resumeEmployee(id: string) {
 
 export function stopEmployee(e: Employee) {
   if (confirm(t('Stop "{name}"? It will not wake again. Its sessions are kept.', { name: e.name }))) void call(api.employee.stop(e.id))
+}
+
+/** Stops the reply in its side chat; the task carries on. */
+export function stopReply(id: string) {
+  void call(api.employee.stopReply(id))
 }
 
 export function removeEmployee(e: Employee) {

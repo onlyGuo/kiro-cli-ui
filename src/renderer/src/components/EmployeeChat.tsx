@@ -1,7 +1,7 @@
-import { AlertTriangle, ArrowUp, ArrowRightLeft, CheckCircle2, CircleHelp, FileText, Info, XCircle } from 'lucide-react'
+import { AlertTriangle, ArrowUp, ArrowRightLeft, CheckCircle2, CircleHelp, FileText, History, Info, Square, XCircle } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import type { ChatEntry, Employee } from '../../../shared/employee'
-import { engineText, loadChat, sendToEmployee, watchLine, type SystemEntry } from '../lib/employees'
+import { engineText, loadChat, sendToEmployee, stopReply, watchLine, type SystemEntry } from '../lib/employees'
 import { useT } from '../lib/i18n'
 import { useSmoothText } from '../lib/smooth'
 import { useStore } from '../lib/store'
@@ -44,6 +44,12 @@ function System({ entry }: { entry: SystemEntry }) {
   const t = useT()
   const text = engineText(entry.text ?? '', t)
   switch (entry.code) {
+    case 'inherited':
+      return (
+        <Line icon={<History size={12} />} title={entry.text}>
+          {t('Inherited the session: {title}', { title: entry.text || t('Untitled session') })}
+        </Line>
+      )
     case 'relayed':
       return (
         <Line icon={<ArrowRightLeft size={12} />} title={text}>
@@ -66,6 +72,10 @@ function System({ entry }: { entry: SystemEntry }) {
       return <Line icon={<Info size={12} />}>{t('Resumed')}</Line>
     case 'stopped':
       return <Line icon={<Info size={12} />}>{t('Stopped')}</Line>
+    case 'interrupted':
+      return (
+        <Line icon={<Info size={12} />}>{entry.text === 'untrusted' ? t('Reply stopped: the workspace is untrusted.') : t('Reply stopped')}</Line>
+      )
     case 'finished':
       return <Note icon={<CheckCircle2 size={14} />} label={t('Task finished')} tone="ok" text={text} />
     case 'question':
@@ -201,6 +211,10 @@ export function EmployeeChat({ e }: { e: Employee }) {
           placeholder={placeholder}
           onChange={(ev) => setText(ev.target.value)}
           onKeyDown={(ev) => {
+            if (ev.key === 'Escape' && e.replying && !ev.nativeEvent.isComposing) {
+              ev.preventDefault()
+              return stopReply(e.id)
+            }
             const mod = ev.metaKey || ev.ctrlKey
             const sendNow = sendWith === 'mod-enter' ? ev.key === 'Enter' && mod : ev.key === 'Enter' && !ev.shiftKey && !ev.altKey
             if (sendNow && !ev.nativeEvent.isComposing) {
@@ -209,9 +223,16 @@ export function EmployeeChat({ e }: { e: Employee }) {
             }
           }}
         />
-        <button className="send" title={t('Send')} disabled={!text.trim()} onClick={() => void send()}>
-          <ArrowUp size={15} />
-        </button>
+        {e.replying && (
+          <button className="send stop" title={t('Stop (Esc)')} onClick={() => stopReply(e.id)}>
+            <Square size={12} fill="currentColor" />
+          </button>
+        )}
+        {(!e.replying || !!text.trim()) && (
+          <button className="send" title={t('Send')} disabled={!text.trim()} onClick={() => void send()}>
+            <ArrowUp size={15} />
+          </button>
+        )}
       </div>
     </div>
   )

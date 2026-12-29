@@ -4,9 +4,9 @@
 import assert from 'node:assert/strict'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { test } from 'node:test'
 import type { SpawnAgent } from '../src/main/employee/agent.ts'
@@ -152,9 +152,20 @@ function setup(t: { after: (fn: () => Promise<void>) => void }) {
     await m.confirm(id, options)
     return id
   }
-  const workerPrompts = (e: Employee) =>
-    sent.filter((s) => s.method === 'session/prompt' && s.params.sessionId === e.workerSessionId).map((s) => s.params.prompt[0].text as string)
+  const workerPrompts = (e: Employee) => prompts(e.workerSessionId)
   const file = (name: string, text = 'data') => writeFileSync(join(ws, name), text)
+  /** Where the mock kiro-cli keeps a session. */
+  const sessionFile = (id: string) => join(mockStore, 'super-claude-mock', 'sessions', `${id}.json`)
+  const stored = (id: string) => JSON.parse(readFileSync(sessionFile(id), 'utf8'))
+  /** Saves a chat session, left in plan mode, the way a chat tab would have. */
+  const chatSession = (id: string, ...messages: string[]) => {
+    mkdirSync(join(mockStore, 'super-claude-mock', 'sessions'), { recursive: true })
+    const history = messages.map((text, i) => ({ role: i % 2 ? 'agent' : 'user', text, messageId: `${id}-${i}` }))
+    writeFileSync(sessionFile(id), JSON.stringify({ cwd: ws, title: 'Chat', history, model: 'auto', effort: 'medium', mode: 'plan', ctx: 3, opts: {} }))
+    return sessionFile(id)
+  }
+  const prompts = (sessionId: string | undefined) =>
+    sent.filter((s) => s.method === 'session/prompt' && s.params.sessionId === sessionId).map((s) => s.params.prompt[0].text as string)
   /** Proposes a card the way the MCP server records one, and has the side chat pick it up. */
   const propose = async (m: EmployeeManager, id: string, card: object) => {
     const rev = current(m, id).proposalRev
@@ -172,7 +183,7 @@ function setup(t: { after: (fn: () => Promise<void>) => void }) {
       .filter((x) => /^session\/(new|load)$/.test(x.method) && x.params.mcpServers?.[0]?.env.some((v: any) => v.value === 'worker'))
       .map((x) => x.params.mcpServers.map((y: any) => y.name))
 
-  return { ws, dir, mockStore, manager, start, current, reply, workerPrompts, workerServers, file, propose, processes, spawned, sent, answers, notices, events, broken, mockEnv, prefs, awake: () => awake }
+  return { ws, dir, mockStore, manager, start, current, reply, prompts, workerPrompts, workerServers, file, sessionFile, stored, chatSession, propose, processes, spawned, sent, answers, notices, events, broken, mockEnv, prefs, awake: () => awake }
 }
 
 const workerText = (log: unknown[]) =>
@@ -324,6 +335,113 @@ test('the side chat answers while the worker runs, and new instructions are stee
   assert.match(s.workerPrompts(get()).at(-1)!, /- also count the files/)
 })
 
+test('the side chat runs commands without asking, except what safety checks flag, and only reads once untrusted', LONG, async (t) => {
+  const s = setup(t)
+  // No scheduler tick in this test: it would stop the reply below on the
+  // withdrawn trust, and here the check made for each request is what is tested.
+  const m = s.manager({ tickMs: 600_000 })
+  const { id } = await m.create({ cwd: s.ws, task: 'one-time: tidy the notes' })
+  const get = () => s.current(m, id)
+  const answered = (pattern: RegExp) => m.chat(id).filter((c) => c.role === 'employee' && !c.streaming && pattern.test(c.text)).length
+  const tell = async (text: string, answer: RegExp) => {
+    const before = answered(answer)
+    await m.send(id, text)
+    await until(`answer ${answer}`, () => answered(answer) > before && !get().replying)
+  }
+  await until('task card', () => get().proposal && !get().replying)
+  await tell('RUN_SHELL', /^Shell: accept\.$/)
+  await tell('DELETE_HOME', /^Shell: reject\. Reason: The user was not asked: the Super Claude app refused .* safety check/)
+
+  // Trust withdrawn while a reply is being written already counts.
+  const refused = /^Shell: reject\. Reason: The user was not asked: .* untrusted/
+  await m.send(id, 'RUN_SHELL')
+  s.prefs.workspaces[0].trust = 'untrusted'
+  await until('refused', () => answered(refused) === 1 && !get().replying)
+  assert.equal(s.spawned.length, 1, 'answered by the process started while trusted')
+  // The next reply comes from a process started as untrusted.
+  await tell('RUN_SHELL', refused)
+  assert.deepEqual(s.spawned.map((o) => o.trust), ['trusted', 'untrusted'])
+})
+
+test('a side-chat reply can be stopped, and nothing more is approved for it', LONG, async (t) => {
+  const s = setup(t)
+  const m = s.manager({ cancelGraceMs: 1500 })
+  const { id } = await m.create({ cwd: s.ws, task: 'one-time: tidy the notes' })
+  const get = () => s.current(m, id)
+  const lines = (code: string) => m.chat(id).filter((c) => c.role === 'system' && c.code === code).length
+  const replies = (pattern: RegExp) => m.chat(id).filter((c) => c.role === 'employee' && !c.streaming && pattern.test(c.text)).length
+  const picks = (from: number) => s.answers.slice(from).map((a) => a.outcome.optionId ?? a.outcome.outcome)
+
+  // Stopped while its session is still opening: the model is not asked.
+  await m.stopReply(id)
+  await until('stopped', () => !get().replying)
+  assert.ok(!s.sent.some((x) => x.method === 'session/prompt'))
+  await m.send(id, 'go on')
+  await s.reply(m, id, /one-time task or a continuous one\?/)
+  assert.match(s.prompts(get().frontSessionId)[0], /^\[Task\]\none-time: tidy the notes/)
+
+  let from = s.answers.length
+  await m.send(id, 'LONG_REPLY')
+  await until('commands to run', () => picks(from).length >= 2)
+  assert.deepEqual([...new Set(picks(from))], ['accept'])
+  // A message sent meanwhile is answered once the reply is stopped.
+  await m.send(id, 'also check the dates')
+  const spawned = s.spawned.length
+  await m.stopReply(id)
+  assert.deepEqual(s.sent.filter((x) => x.method === 'session/cancel').map((x) => x.params), [{ sessionId: get().frontSessionId }])
+  await until('the next reply', () => replies(/passed that on/) === 1 && !get().replying)
+  assert.equal(s.spawned.length, spawned, 'the turn ended by itself')
+  assert.equal(replies(/^Working on it\. $/), 1)
+  assert.equal(lines('interrupted'), 2)
+
+  // One that does not heed the cancel gets nothing more approved and is closed.
+  from = s.answers.length
+  await m.send(id, 'DEAF_REPLY')
+  await until('commands to run', () => picks(from).includes('accept'))
+  from = s.answers.length
+  await m.stopReply(id)
+  await until('closed', () => !get().replying)
+  assert.ok(picks(from).length > 1)
+  assert.deepEqual([...new Set(picks(from))], ['cancelled'])
+  await m.send(id, 'also check the times')
+  await until('the next reply', () => replies(/passed that on/) === 2 && !get().replying)
+  assert.equal(s.spawned.length, spawned + 1)
+  assert.equal(lines('error'), 0)
+})
+
+test('Stop and a withdrawn trust end the side-chat reply too', LONG, async (t) => {
+  const s = setup(t)
+  const m = s.manager()
+  const hire = () => s.start(m, 'continuous every 1: keep the notes tidy', { runNow: false })
+  const id = await hire()
+  const get = () => s.current(m, id)
+  const stoppedReplies = () => m.chat(id).flatMap((c) => (c.role === 'system' && c.code === 'interrupted' ? [c.text] : []))
+  const writing = () => m.chat(id).some((c) => c.role === 'employee' && c.streaming)
+
+  await m.send(id, 'LONG_REPLY')
+  await until('a reply under way', writing)
+  await m.stop(id)
+  await until('ended', () => !get().replying)
+  assert.equal(get().phase, 'stopped')
+  assert.deepEqual(stoppedReplies(), [undefined])
+
+  // The side chat of a stopped task still works.
+  await m.send(id, 'LONG_REPLY')
+  await until('a reply under way', writing)
+  s.prefs.workspaces[0].trust = 'untrusted'
+  await until('ended', () => !get().replying)
+  assert.deepEqual(stoppedReplies(), [undefined, 'untrusted'])
+  assert.equal(s.sent.filter((x) => x.method === 'session/cancel').length, 2)
+
+  // Asked in the chat to stop the task, it gets to finish its own answer.
+  s.prefs.workspaces[0].trust = 'trusted'
+  const other = await hire()
+  await m.send(other, 'please stop now')
+  await s.reply(m, other, /I stopped the task\./)
+  assert.equal(s.current(m, other).phase, 'stopped')
+  assert.ok(!m.chat(other).some((c) => c.role === 'system' && c.code === 'interrupted'))
+})
+
 test('a one-time task ends with finish_task and then needs a new card', LONG, async (t) => {
   const s = setup(t)
   const m = s.manager()
@@ -443,6 +561,148 @@ test('a lost worker session is replaced and briefed again', LONG, async (t) => {
   await until('fourth wake', () => get().wakes[3]?.outcome === 'ok')
   assert.equal(get().workerSessionId, emptied)
   assert.match(s.workerPrompts(get()).at(-1)!, rules)
+})
+
+test('an employee hired from a chat session starts with copies of it and leaves it alone', LONG, async (t) => {
+  const s = setup(t)
+  const m1 = s.manager()
+  const source = s.chatSession('sess-chat', 'Split the parser in two', 'Done: lexer.ts and parser.ts.')
+  const before = readFileSync(source, 'utf8')
+  const task = 'continuous every 1: keep the parser tidy'
+  const { id } = await m1.create({ cwd: s.ws, task, source: { sessionId: 'sess-chat', title: ' Parser \n work ' } })
+  const get = () => s.current(m1, id)
+  assert.deepEqual(get().source, { sessionId: 'sess-chat', title: 'Parser work' })
+  assert.deepEqual(m1.chat(id).map((c) => (c.role === 'system' ? `${c.code}: ${c.text}` : c.role)), ['user', 'inherited: Parser work'])
+
+  // One copy for each of its two sessions.
+  const params = { sessionId: 'sess-chat', cwd: s.ws, mcpServers: [], _meta: { kiro: { modeId: 'vibe', title: get().name } } }
+  assert.deepEqual(s.sent.filter((x) => x.method === 'session/fork').map((x) => x.params), [params, params])
+  const front = get().frontSessionId!
+  const worker = get().workerSessionId!
+  assert.equal(new Set([front, worker, 'sess-chat']).size, 3)
+
+  await until('task card', () => get().proposal && !get().replying)
+  // The work session holds the copied history before the first wake.
+  assert.match(workerText(await m1.transcript(id)), /Done: lexer\.ts and parser\.ts\./)
+  await m1.confirm(id, { runNow: false })
+  s.file('inbox/a.txt')
+  await until('first wake', () => get().wakes[0]?.outcome === 'ok')
+  s.file('inbox/b.txt')
+  await until('second wake', () => get().wakes[1]?.outcome === 'ok')
+  await m1.send(id, 'how is it going?')
+  await s.reply(m1, id, /Here is where things stand/)
+
+  for (const copy of [front, worker]) {
+    const session = s.stored(copy)
+    assert.deepEqual(session.history.slice(0, 2).map((h: any) => h.text), ['Split the parser in two', 'Done: lexer.ts and parser.ts.'])
+    assert.equal(session.mode, 'vibe', 'not left in the plan mode of the source')
+  }
+  // The history is explained once to each session, and does not show in the side chat.
+  const note = /\[Earlier session\]\nThe conversation above is a copy of the user's earlier chat session "Parser work"\./
+  for (const prompts of [s.prompts(front), s.prompts(worker)]) {
+    assert.equal(prompts.length, 2)
+    assert.match(prompts[0], note)
+    assert.doesNotMatch(prompts[1], /\[Earlier session\]/)
+  }
+  assert.ok(!m1.chat(id).some((c) => c.role !== 'system' && /parser\.ts/.test(c.text)))
+  assert.deepEqual(s.sent.filter((x) => x.params?.sessionId === 'sess-chat').map((x) => x.method), ['session/fork', 'session/fork'])
+  assert.equal(readFileSync(source, 'utf8'), before)
+
+  await m1.shutdown()
+  const m2 = s.manager()
+  assert.deepEqual(s.current(m2, id).source, { sessionId: 'sess-chat', title: 'Parser work' })
+  await assert.rejects(m2.create({ cwd: s.ws, task: 'x', source: { sessionId: front } }), { message: 'That session belongs to a digital employee' })
+
+  // A copy that is gone by the first wake is not said to hold the history.
+  const second = (await m2.create({ cwd: s.ws, task: 'one-time: tidy up', source: { sessionId: 'sess-chat' } })).id
+  await until('task card', () => s.current(m2, second).proposal && !s.current(m2, second).replying)
+  rmSync(s.sessionFile(s.current(m2, second).workerSessionId!))
+  await m2.confirm(second)
+  await until('done', () => s.current(m2, second).phase === 'done')
+  const [prompt] = s.workerPrompts(s.current(m2, second))
+  assert.match(prompt, /# Digital employee: worker/)
+  assert.doesNotMatch(prompt, /\[Earlier session\]/)
+})
+
+test('a session that cannot be copied hires nobody', LONG, async (t) => {
+  const s = setup(t)
+  const m = s.manager()
+  s.chatSession('sess-empty')
+  s.chatSession('sess-chat', 'hi', 'hello')
+  const hire = (sessionId: string) => m.create({ cwd: s.ws, task: 'one-time: tidy', source: { sessionId } })
+  await assert.rejects(hire('sess-empty'), { message: 'That session has no messages to inherit yet' })
+  await assert.rejects(hire('sess-gone'), { message: 'That session no longer exists' })
+  await assert.rejects(hire(''), { message: 'Invalid session to continue from' })
+  s.mockEnv.MOCK_NO_FORK = '1'
+  await assert.rejects(hire('sess-chat'), /cannot copy sessions/)
+  delete s.mockEnv.MOCK_NO_FORK
+  s.broken.spawn = true
+  await assert.rejects(hire('sess-chat'), { message: 'Could not copy the session: kiro-cli was not found' })
+
+  assert.deepEqual(m.list(), [])
+  assert.deepEqual(readdirSync(s.dir), [])
+  assert.equal(s.processes.size, 0, 'the copying processes have exited')
+  assert.ok(!s.sent.some((x) => x.method === 'session/new' || x.method === 'session/prompt'))
+})
+
+test('a copy that fails halfway, is cancelled or takes too long leaves nothing behind', LONG, async (t) => {
+  const s = setup(t)
+  const source = s.chatSession('sess-chat', 'hi', 'hello')
+  const before = readFileSync(source, 'utf8')
+  const m = s.manager()
+  // Cancel ends this one's hung copy long before its time is up.
+  const cancels = s.manager({ cancelGraceMs: 500 })
+  const quick = s.manager({ copyTimeoutMs: 2000 })
+  const sentCount = (method: string) => s.sent.filter((x) => x.method === method).length
+  const hire = (manager: EmployeeManager, signal?: AbortSignal) =>
+    manager.create({ cwd: s.ws, task: 'one-time: tidy', source: { sessionId: 'sess-chat' } }, signal)
+  /** Cancels a hire once both copies have been asked for. */
+  const cancelled = async (manager: EmployeeManager) => {
+    const abort = new AbortController()
+    const forks = sentCount('session/fork')
+    const hiring = hire(manager, abort.signal)
+    await until('the second copy', () => sentCount('session/fork') === forks + 2)
+    const at = Date.now()
+    abort.abort()
+    await assert.rejects(hiring, { name: 'AbortError' })
+    assert.ok(Date.now() - at < 10_000)
+  }
+  const nothingLeft = () => {
+    assert.deepEqual(readdirSync(dirname(source)), ['sess-chat.json'])
+    assert.deepEqual(readdirSync(s.dir), [])
+    assert.equal(s.processes.size, 0)
+  }
+
+  await assert.rejects(hire(m, AbortSignal.abort()), { name: 'AbortError' })
+  assert.equal(s.spawned.length, 0)
+
+  s.mockEnv.MOCK_SECOND_FORK = 'fail'
+  await assert.rejects(hire(m), { message: 'Could not copy the session: No space left on device' })
+  nothingLeft()
+  assert.equal(sentCount('session/delete'), 1)
+
+  // The second copy is made after Cancel: it goes too.
+  s.mockEnv.MOCK_SECOND_FORK = 'slow'
+  await cancelled(m)
+  nothingLeft()
+  assert.equal(sentCount('session/delete'), 3)
+
+  s.mockEnv.MOCK_SECOND_FORK = 'hang'
+  await cancelled(cancels)
+  nothingLeft()
+  await assert.rejects(hire(quick), { message: 'Copying the session took too long' })
+  nothingLeft()
+  assert.equal(readFileSync(source, 'utf8'), before)
+
+  // Quitting while it copies hires nobody.
+  const forks = sentCount('session/fork')
+  const quitting = assert.rejects(hire(m), /Could not copy the session/)
+  await until('the second copy', () => sentCount('session/fork') === forks + 2)
+  await m.shutdown()
+  await quitting
+  assert.deepEqual(readdirSync(s.dir), [])
+  assert.equal(s.processes.size, 0)
+  assert.equal(sentCount('session/new') + sentCount('session/prompt'), 0)
 })
 
 test('a revised card reaches the running worker and keeps the user’s settings', LONG, async (t) => {

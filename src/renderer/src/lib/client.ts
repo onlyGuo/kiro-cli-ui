@@ -288,10 +288,17 @@ export async function refreshList(cwd: string) {
       if (!cursor) break
     }
     items.sort((a, b) => Date.parse(b.updatedAt || '0') - Date.parse(a.updatedAt || '0'))
-    set((st) => ({ lists: { ...st.lists, [cwd]: { items, loading: false } } }))
+    set((st) => ({ lists: { ...st.lists, [cwd]: { items, loading: false, more: !!cursor } } }))
   } catch (e: any) {
     set((st) => ({ lists: { ...st.lists, [cwd]: { items: st.lists[cwd]?.items || [], loading: false, error: e.message } } }))
   }
+}
+
+/** False only when a complete list of the workspace's sessions does not have it. */
+export async function sessionListed(cwd: string, sessionId: string): Promise<boolean> {
+  await refreshList(cwd)
+  const l = get().lists[cwd]
+  return !l || !!l.error || !!l.more || l.items.some((x) => x.sessionId === sessionId)
 }
 
 function addToList(cwd: string, s: SessionSummary) {

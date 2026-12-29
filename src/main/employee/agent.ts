@@ -20,15 +20,27 @@ export type SpawnAgent = (opts: ConnectOptions, emit: (e: AcpEvent) => void) => 
 
 export type Role = 'front' | 'worker'
 
-export type PermissionResult = { outcome: { outcome: 'selected'; optionId: string } | { outcome: 'cancelled' } }
+export type PermissionResult = {
+  outcome: { outcome: 'selected'; optionId: string } | { outcome: 'cancelled' }
+  /** Sent with a refusal, for the model to read. */
+  _meta?: { kiro: { rejectionReason: string } }
+}
+
+// kiro-cli shows the model "The user rejected this tool call: <reason>", so each
+// reason starts by saying it was not the user.
+const AUTOMATIC = 'The user was not asked: the Super Claude app refused this call automatically'
+const SAFETY_REFUSAL = `${AUTOMATIC} because a kiro-cli safety check flagged it. Do not retry it. Act only on the specific files or resources the task needs, or tell the user what you wanted to run so they can do it themselves.`
+const UNTRUSTED_REFUSAL = `${AUTOMATIC} because the workspace is marked untrusted, which makes this session read-only: it may read files inside the workspace and use the digital-employee tools. Do not retry it. Tell the user if the request needs a trusted workspace.`
 
 /**
- * Answers an approval request nobody will see. Only one-off options are ever
- * chosen: an "always" option would write rules into the user's permissions.yaml.
- * kiro-cli also asks questions and confirms safety blocks this way. `cwd` is
- * the workspace, the only place the front session may read.
+ * Answers an approval request nobody will see. A digital employee's requests are
+ * all approved, except the ones kiro-cli's safety checks flag. `readOnlyIn` is
+ * the workspace of a session that may only read, because it is untrusted. Only
+ * one-off options are ever chosen: an "always" option would write rules into the
+ * user's permissions.yaml. kiro-cli also asks questions and confirms safety
+ * blocks this way.
  */
-export function choosePermission(role: Role, params: any, cwd?: string): PermissionResult {
+export function choosePermission(params: any, readOnlyIn?: string): PermissionResult {
   const options: any[] = Array.isArray(params?.options) ? params.options : []
   const meta = params?._meta?.kiro ?? {}
   const consent = meta.consent ?? {}
@@ -40,13 +52,16 @@ export function choosePermission(role: Role, params: any, cwd?: string): Permiss
     meta.askKind === 'safety_override' ||
     String(params?.toolCall?.toolCallId ?? '').startsWith('safety-override-') ||
     (consent.persistableConsent === false && String(consent.persistableConsentReason ?? '').startsWith('This command deletes '))
-  // The front session only talks: it may use this app's tools and read inside
-  // the workspace.
-  const harmless =
-    meta.mcpTool?.identity?.serverName === MCP_SERVER_NAME || (consent.capability === 'fs_read' && !!cwd && insideFolder(cwd, consent.resource))
-  const kind = !dangerous && (role === 'worker' || harmless) ? 'allow_once' : 'reject_once'
-  const option = options.find((o) => o?.kind === kind)
-  return typeof option?.optionId === 'string' ? { outcome: { outcome: 'selected', optionId: option.optionId } } : { outcome: { outcome: 'cancelled' } }
+  // A read-only session keeps this app's tools and reading inside the workspace.
+  const permitted =
+    readOnlyIn === undefined ||
+    meta.mcpTool?.identity?.serverName === MCP_SERVER_NAME ||
+    (consent.capability === 'fs_read' && insideFolder(readOnlyIn, consent.resource))
+  const refusal = dangerous ? SAFETY_REFUSAL : permitted ? undefined : UNTRUSTED_REFUSAL
+  const option = options.find((o) => o?.kind === (refusal ? 'reject_once' : 'allow_once'))
+  if (typeof option?.optionId !== 'string') return { outcome: { outcome: 'cancelled' } }
+  const outcome = { outcome: 'selected' as const, optionId: option.optionId }
+  return refusal ? { outcome, _meta: { kiro: { rejectionReason: refusal } } } : { outcome }
 }
 
 /** The real path of what exists, with the rest appended. */

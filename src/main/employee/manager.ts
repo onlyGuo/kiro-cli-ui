@@ -9,9 +9,9 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameS
 import { isAbsolute, join, resolve, sep } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { MCP_SERVER_NAME, validateProposal } from '../../shared/employee.ts'
-import type { ChatEntry, ConfirmOptions, Employee, EmployeeEvent, Instruction, PauseReason, SystemCode, TaskCard, Wake, WatchProblem } from '../../shared/employee.ts'
+import type { ChatEntry, ConfirmOptions, CreateInput, Employee, EmployeeEvent, Instruction, PauseReason, SourceSession, SystemCode, TaskCard, Wake, WatchProblem } from '../../shared/employee.ts'
 import type { ConnectOptions, McpServerSpec, Prefs } from '../../shared/ipc.ts'
-import { AgentClient, choosePermission, isSessionGone } from './agent.ts'
+import { AgentClient, AgentError, choosePermission, isSessionGone } from './agent.ts'
 import type { Role, SpawnAgent } from './agent.ts'
 import { frontIntro, frontSteering, revisionNote, statusBlock, userMessage, wakePrompt, workerSteering } from './prompts.ts'
 import { changeLines, dayKey, describeChanges, diffSnapshots, filterDiff, isEmptyDiff, pathLabel, resolvePath, runCheckScript, splitDiff, takeSnapshot } from './triggers.ts'
@@ -26,6 +26,10 @@ export interface Timing {
   frontIdleMs: number
   maxContinuations: number
   maxFailures: number
+  /** How long a stopped reply, or a cancelled copy, has to end before its process is closed. */
+  cancelGraceMs: number
+  /** How long copying a chat session for a new employee may take. */
+  copyTimeoutMs: number
 }
 
 const DEFAULT_TIMING: Timing = {
@@ -36,7 +40,9 @@ const DEFAULT_TIMING: Timing = {
   retryMs: 30_000,
   frontIdleMs: 600_000,
   maxContinuations: 10,
-  maxFailures: 3
+  maxFailures: 3,
+  cancelGraceMs: 5000,
+  copyTimeoutMs: 60_000
 }
 
 export interface EmployeeNotice {
@@ -140,6 +146,11 @@ interface Front {
   /** User messages to send; null introduces the task. */
   queue: (string | null)[]
   busy: boolean
+  /** session/prompt is out, so session/cancel has a turn to end. */
+  prompted: boolean
+  /** The reply was stopped. */
+  stopped: boolean
+  killTimer?: NodeJS.Timeout
   loading: boolean
   /** Messages session/load replayed: none means the history is gone. */
   replayed: number
@@ -187,6 +198,8 @@ const FILES_CHANGED = 'files changed'
 const FINISH_RECHECK = 'the task card changed after finish_task: check its end condition'
 const PHASES = ['intake', 'active', 'paused', 'done', 'stopped']
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+const NO_FORK = 'This kiro-cli cannot copy sessions, so a digital employee cannot continue from one'
+const COPY_TIMEOUT = 'Copying the session took too long'
 
 const message = (err: unknown) => (err instanceof Error ? err.message : String(err))
 const round = (n: number) => Math.round(n * 10_000) / 10_000
@@ -221,6 +234,21 @@ function isDirectory(p: string): boolean {
 function writeJson(file: string, value: unknown) {
   writeFileSync(`${file}.tmp`, JSON.stringify(value))
   renameSync(`${file}.tmp`, file)
+}
+
+function checkSource(input: NonNullable<CreateInput['source']>): SourceSession {
+  const { sessionId, title = '' } = input
+  if (typeof sessionId !== 'string' || !sessionId || typeof title !== 'string') throw new Error('Invalid session to continue from')
+  return { sessionId, title: title.replace(/\s+/g, ' ').trim().slice(0, 200) }
+}
+
+/** Why session/fork, or getting to it, failed. */
+function copyError(err: unknown): Error {
+  const data = err instanceof AgentError ? (err.data as any) : undefined
+  const details = String((typeof data === 'string' ? data : data?.details) ?? '')
+  if (details.includes('No effective messages to fork from')) return new Error('That session has no messages to inherit yet')
+  if (/Parent session .* not found/.test(details)) return new Error('That session no longer exists')
+  return new Error(`Could not copy the session: ${details || message(err)}`)
 }
 
 function turnCredits(kiro: any): number {
@@ -265,6 +293,8 @@ export function createEmployeeManager(deps: ManagerDeps) {
   const logCap = deps.logCap ?? LOG_CAP
   const listCap = deps.listCap ?? LIST_CAP
   const records = new Map<string, Rec>()
+  /** Processes copying a chat session for a new employee. */
+  const copying = new Set<AgentClient>()
   let ticker: NodeJS.Timeout | undefined
   let stopped = false
   let awake = false
@@ -317,7 +347,7 @@ export function createEmployeeManager(deps: ManagerDeps) {
       chat,
       internal,
       baseline,
-      front: { client: null, closing: Promise.resolve(), queue: [], busy: false, loading: false, replayed: 0, text: '', textBreak: false },
+      front: { client: null, closing: Promise.resolve(), queue: [], busy: false, prompted: false, stopped: false, loading: false, replayed: 0, text: '', textBreak: false },
       worker: { client: null, closing: Promise.resolve(), loading: false, replay: [], replayedPrompt: false, log: [] },
       run: null,
       removed: false
@@ -508,13 +538,15 @@ export function createEmployeeManager(deps: ManagerDeps) {
       .catch((err) => {
         if (!alive(rec)) return
         closeFront(rec)
-        say(rec, 'error', message(err))
+        // Stopping a reply can end it in an error, which is not news.
+        if (!f.stopped) say(rec, 'error', message(err))
       })
       .finally(() => {
+        clearTimeout(f.killTimer)
         if (!alive(rec)) return
         safe(() => drain(rec, 'front'))
         finishReply(rec)
-        f.busy = false
+        f.busy = f.prompted = f.stopped = false
         rec.e.replying = false
         changed(rec)
         if (f.queue.length) pumpFront(rec)
@@ -528,14 +560,18 @@ export function createEmployeeManager(deps: ManagerDeps) {
     const texts = front.queue.splice(0).filter((t): t is string => t !== null)
     const { client, sessionId, fresh } = await frontSession(rec)
     if (!alive(rec)) return
+    // Stopped while the session was opening: the model was not asked. The next
+    // reply opens it again, and finds out again whether it has its history.
+    if (front.stopped) return closeFront(rec)
     if (fresh) internal.introduced = false
     const parts: string[] = []
-    if (!internal.introduced) parts.push(frontIntro(internal.task, e.cwd, !!(e.card || e.proposal)))
+    if (!internal.introduced) parts.push(frontIntro(internal.task, e.cwd, !!(e.card || e.proposal), fresh ? undefined : e.source?.title))
     if (internal.introduced || e.card || e.proposal) {
       today(rec)
       parts.push(statusBlock(e, internal.lastText))
     }
     if (texts.length) parts.push(userMessage(texts))
+    front.prompted = true
     const r = await client.request('session/prompt', { sessionId, prompt: [{ type: 'text', text: parts.join('\n\n') }] })
     internal.introduced = true
     if (r?.stopReason === 'refusal' && alive(rec)) say(rec, 'error', 'refusal')
@@ -558,7 +594,10 @@ export function createEmployeeManager(deps: ManagerDeps) {
         update: (sessionId, u) => {
           if (front.client === client && alive(rec)) frontUpdate(rec, sessionId, u)
         },
-        permission: (params) => choosePermission('front', params, e.cwd),
+        // Everything is approved, except that in an untrusted workspace the chat
+        // only reads. Checked on each call: trust can change mid-reply. Nothing
+        // more is approved for a stopped reply.
+        permission: (params) => (front.stopped ? cancelled : choosePermission(params, untrusted(e.cwd) ? e.cwd : undefined)),
         openUrl: (url, what) => openedUrl(rec, url, what),
         notification: (method, params) => {
           if (front.client === client && method === '_kiro/mcp/status') mcpStatus(rec, params?.servers)
@@ -584,7 +623,8 @@ export function createEmployeeManager(deps: ManagerDeps) {
     if (f.loading || u._meta?.kiro?.replay || sessionId !== rec.e.frontSessionId) return
     drain(rec, 'front')
     const kind = u.sessionUpdate
-    if (kind === 'agent_message_chunk' && u.content?.type === 'text') {
+    // The text of a stopped reply ends where it was stopped.
+    if (kind === 'agent_message_chunk' && u.content?.type === 'text' && !f.stopped) {
       if (f.textBreak) f.text += '\n\n'
       f.textBreak = false
       f.text += u.content.text
@@ -612,6 +652,22 @@ export function createEmployeeManager(deps: ManagerDeps) {
     f.entry = undefined
     f.text = ''
     f.textBreak = false
+  }
+
+  /**
+   * Stops the side chat's reply. It runs tools without asking, so the user has
+   * to be able to end it. `why` is shown when it was not the user who did.
+   */
+  function cancelReply(rec: Rec, why?: 'untrusted') {
+    const f = rec.front
+    if (!f.busy || f.stopped) return
+    f.stopped = true
+    if (f.prompted) f.client?.notify('session/cancel', { sessionId: rec.e.frontSessionId })
+    // Closing the process ends a turn that does not end by itself.
+    f.killTimer = setTimeout(() => closeFront(rec), timing.cancelGraceMs)
+    finishReply(rec)
+    say(rec, 'interrupted', why)
+    changed(rec)
   }
 
   function frontCall(rec: Rec, tool: string, args: any) {
@@ -689,8 +745,12 @@ export function createEmployeeManager(deps: ManagerDeps) {
     for (const rec of records.values()) {
       safe(() => {
         const { e } = rec
-        // Chats restart their process on a trust change; an idle side chat's goes too.
-        if (rec.front.client && !rec.front.busy && rec.front.trust === 'trusted' && untrusted(e.cwd)) closeFront(rec)
+        // Chats restart their process on a trust change; an idle side chat's goes
+        // too, and a reply being written with everything approved is stopped.
+        if (rec.front.client && rec.front.trust === 'trusted' && untrusted(e.cwd)) {
+          if (rec.front.busy) cancelReply(rec, 'untrusted')
+          else closeFront(rec)
+        }
         // Trust can be withdrawn while a run or a check script is going.
         const executing = (rec.run && !rec.run.cancelSent) || (rec.script && !rec.script.aborted)
         if (executing && untrusted(e.cwd)) return distrust(rec)
@@ -948,13 +1008,17 @@ export function createEmployeeManager(deps: ManagerDeps) {
       // Trust may have been withdrawn while the session opened.
       if (untrusted(e.cwd)) return distrust(rec)
       const waiting = e.inbox.filter((i) => !i.delivered)
+      // This session has not had the rules yet, or lost them with its history.
+      const unbriefed = internal.briefed !== session.sessionId || lost
       const text = wakePrompt({
         card: run.card,
         reasons: run.shownReasons,
         interrupted: run.interrupted,
         instructions: waiting.map((i) => i.text),
         progress: e.progress,
-        rules: internal.briefed === session.sessionId && !lost ? undefined : rules
+        rules: unbriefed ? rules : undefined,
+        // A new or emptied session does not hold the copied chat session.
+        inherited: unbriefed && !session.fresh && !lost ? e.source?.title : undefined
       })
       for (const i of waiting) {
         i.delivered = true
@@ -979,7 +1043,7 @@ export function createEmployeeManager(deps: ManagerDeps) {
       update: (sessionId, u) => {
         if (rec.worker.client === client && alive(rec)) workerUpdate(rec, sessionId, u)
       },
-      permission: (params) => (rec.worker.client !== client || rec.run?.cancelSent || untrusted(rec.e.cwd) ? cancelled : choosePermission('worker', params)),
+      permission: (params) => (rec.worker.client !== client || rec.run?.cancelSent || untrusted(rec.e.cwd) ? cancelled : choosePermission(params)),
       openUrl: (url, what) => openedUrl(rec, url, what),
       notification: (method, params) => {
         if (rec.worker.client === client && method === '_kiro/mcp/status') mcpStatus(rec, params?.servers)
@@ -1549,6 +1613,7 @@ export function createEmployeeManager(deps: ManagerDeps) {
       closing.push(rec.front.closing, rec.worker.closing)
       save(rec)
     }
+    for (const client of copying) closing.push(client.close())
     if (awake) safe(() => deps.keepAwake?.(false))
     awake = false
     return Promise.all(closing).then(() => {})
@@ -1604,16 +1669,94 @@ export function createEmployeeManager(deps: ManagerDeps) {
     }
   }
 
-  async function create(input: { cwd: string; task: string }): Promise<Employee> {
+  /**
+   * Copies a chat session for the two sessions of a new employee, in a process
+   * of its own. The source is only read. 'vibe': a source left in plan mode
+   * would keep the worker from acting. A copy that fails, is cancelled or takes
+   * too long leaves none behind. `closed` resolves once the process has exited,
+   * which has to happen before a copy is opened.
+   */
+  async function forkSource(cwd: string, sessionId: string, title: string, signal?: AbortSignal) {
+    let client: AgentClient | undefined
+    const copies: string[] = []
+    let giveUp = () => {}
+    const overdue = new Promise<never>((_, reject) => (giveUp = () => reject(new Error(COPY_TIMEOUT))))
+    let timer: NodeJS.Timeout | undefined
+    const deadline = (ms: number) => {
+      clearTimeout(timer)
+      timer = setTimeout(giveUp, ms)
+    }
+    // A cancelled fork gets a moment to answer, so that its copy can be deleted.
+    const hurry = () => deadline(timing.cancelGraceMs)
+    const exit = async (c: AgentClient) => {
+      await c.close()
+      copying.delete(c)
+    }
+    try {
+      signal?.throwIfAborted()
+      client = new AgentClient(deps.spawnAgent, { cwd, trust: 'trusted' }, { update: () => {}, permission: () => cancelled, openUrl: () => {} })
+      copying.add(client)
+      signal?.addEventListener('abort', hurry, { once: true })
+      deadline(timing.copyTimeoutMs)
+      await Promise.race([client.initialize(), overdue])
+      if (client.capabilities?.sessionCapabilities?.fork == null) throw new Error(NO_FORK)
+      const params = { sessionId, cwd, mcpServers: [], _meta: { kiro: { modeId: 'vibe', title } } }
+      while (copies.length < 2) {
+        signal?.throwIfAborted()
+        const r = await Promise.race([client.request('session/fork', params), overdue])
+        if (typeof r?.sessionId !== 'string') throw new Error('session/fork returned no session')
+        copies.push(r.sessionId)
+      }
+      signal?.throwIfAborted()
+      return { front: copies[0], worker: copies[1], closed: exit(client) }
+    } catch (err) {
+      if (client) {
+        await deleteCopies(client, copies)
+        await exit(client)
+      }
+      signal?.throwIfAborted()
+      const why = message(err)
+      throw why === NO_FORK || why === COPY_TIMEOUT ? err : copyError(err)
+    } finally {
+      clearTimeout(timer)
+      signal?.removeEventListener('abort', hurry)
+    }
+  }
+
+  /** Deletes copies no employee will use. One that cannot be deleted stays a chat session. */
+  async function deleteCopies(client: AgentClient, ids: string[]) {
+    if (!ids.length || client.capabilities?.sessionCapabilities?.delete == null) return
+    const deleted = Promise.allSettled(ids.map((sessionId) => client.request('session/delete', { sessionId })))
+    await Promise.race([deleted, sleep(timing.cancelGraceMs, undefined, { ref: false })])
+  }
+
+  /** Aborting `signal` while a session is being copied hires nobody. */
+  async function create(input: CreateInput, signal?: AbortSignal): Promise<Employee> {
     const { cwd, task } = input
     if (typeof cwd !== 'string' || !isAbsolute(cwd) || !isDirectory(cwd)) throw new Error('Choose an existing workspace folder')
     if (typeof task !== 'string' || !task.trim()) throw new Error('Describe the task first')
     if (untrusted(cwd)) throw new Error('A digital employee cannot work in an untrusted workspace, because its tool calls are approved automatically')
     const text = task.trim()
-    const e: Employee = { ...blankEmployee(), id: randomUUID(), cwd, name: text.split('\n')[0].slice(0, 40) }
+    const name = text.split('\n')[0].slice(0, 40)
+    const source = input.source ? checkSource(input.source) : undefined
+    if (source && [...records.values()].some((r) => r.e.frontSessionId === source.sessionId || r.e.workerSessionId === source.sessionId)) {
+      throw new Error('That session belongs to a digital employee')
+    }
+    // Copied before there is a record: a copy that fails leaves no employee.
+    const copies = source && (await forkSource(cwd, source.sessionId, name, signal))
+    const e: Employee = {
+      ...blankEmployee(),
+      id: randomUUID(),
+      cwd,
+      name,
+      ...(source ? { source, frontSessionId: copies!.front, workerSessionId: copies!.worker } : {})
+    }
     const rec = newRec(e, [], { ...blankInternal(), task: text }, {})
+    // Neither copy is opened before the process that made them has exited.
+    if (copies) rec.front.closing = rec.worker.closing = copies.closed
     records.set(e.id, rec)
     addEntry(rec, { id: randomUUID(), at: now(), role: 'user', text })
+    if (source) say(rec, 'inherited', source.title)
     rec.front.queue.push(null)
     pumpFront(rec)
     return structuredClone(rec.e)
@@ -1734,7 +1877,15 @@ export function createEmployeeManager(deps: ManagerDeps) {
   async function stop(id: string): Promise<Employee> {
     const rec = get(id)
     stopRec(rec)
+    // The side chat runs tools too. Not part of stopRec: the chat itself stops
+    // the task through that, and would cut off its own reply.
+    cancelReply(rec)
     return structuredClone(rec.e)
+  }
+
+  /** Stops the side chat's reply; the task is not touched. */
+  async function stopReply(id: string): Promise<void> {
+    cancelReply(get(id))
   }
 
   /** Stops the employee and deletes its record. The kiro-cli sessions stay. */
@@ -1755,5 +1906,5 @@ export function createEmployeeManager(deps: ManagerDeps) {
     safe(() => deps.emit({ type: 'removed', id }))
   }
 
-  return { init, shutdown, list, chat, transcript, create, send, confirm, pause, resume, stop, remove }
+  return { init, shutdown, list, chat, transcript, create, send, confirm, pause, resume, stop, stopReply, remove }
 }

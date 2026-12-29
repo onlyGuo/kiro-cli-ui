@@ -195,6 +195,8 @@ function acp() {
   let nextId = 1
   const waiting = new Map()
   const running = new Map()
+  // Copies this process has been asked for.
+  let forks = 0
   const send = (m) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...m }) + '\n')
   const notify = (method, params) => send({ method, params })
   const update = (sessionId, u) => notify('session/update', { sessionId, update: u })
@@ -445,7 +447,7 @@ function acp() {
     }
     const client = await mcpClient(server)
     try {
-      const reply = role === 'worker' ? await employeeWorker(id, said, client, check, heard) : await employeeFront(id, said, client)
+      const reply = role === 'worker' ? await employeeWorker(id, said, client, check, heard) : await employeeFront(id, said, client, check)
       const answerId = `a${Date.now()}`
       await text(id, reply, 'agent_message_chunk', answerId)
       s.history.push({ role: 'agent', text: reply, messageId: answerId })
@@ -461,7 +463,7 @@ function acp() {
     return (role === 'worker' && limitHit(said)) || 'end_turn'
   }
 
-  async function employeeFront(id, said, client) {
+  async function employeeFront(id, said, client, check) {
     const s = session(id)
     const task = /\[Task\]\n([\s\S]*?)\n\n\[Workspace\]/.exec(said)?.[1]
     if (task) s.task = task
@@ -486,6 +488,51 @@ function acp() {
     }
     const card = (mode, trigger) =>
       tool('submit_task_card', { title, goal: s.task || msg, mode, ...(trigger ? { trigger } : {}) }, 'I prepared a task card. Review it and press Start.')
+    // LONG_REPLY asks to run one command after another until it is cancelled;
+    // DEAF_REPLY goes on even then. Nothing is run.
+    const long = /LONG_REPLY|DEAF_REPLY/.exec(msg)?.[0]
+    if (long) {
+      await text(id, 'Working on it. ')
+      for (let n = 1; n <= 300; n++) {
+        await ask('session/request_permission', {
+          sessionId: id,
+          toolCall: { toolCallId: `tc-${Date.now()}-l`, title: `echo ${n}`, status: 'pending' },
+          options: PERMISSION_OPTIONS,
+          _meta: { kiro: { consent: { capability: 'shell', resource: `echo ${n}`, persistableConsent: true } } }
+        })
+        await sleep(100)
+        if (long === 'LONG_REPLY') check()
+      }
+      return 'Ran them all.'
+    }
+    // RUN_SHELL and DELETE_HOME ask to run a command, the second one flagged by
+    // kiro-cli's safety check, and report the answer. Nothing is run.
+    const shell = /RUN_SHELL|DELETE_HOME/.exec(msg)?.[0]
+    if (shell) {
+      const home = shell === 'DELETE_HOME'
+      const command = home ? 'rm -rf ~' : 'cat notes.txt; tail -5 notes.txt'
+      const toolCallId = `tc-${Date.now()}-x`
+      update(id, { sessionUpdate: 'tool_call', toolCallId, title: command, kind: 'execute', status: 'pending', rawInput: { command } })
+      const res = await ask('session/request_permission', {
+        sessionId: id,
+        toolCall: { toolCallId, title: command, status: 'pending' },
+        options: PERMISSION_OPTIONS,
+        _meta: {
+          kiro: {
+            consent: {
+              capability: 'shell',
+              resource: command,
+              persistableConsent: !home,
+              ...(home ? { persistableConsentReason: 'This command deletes `~` and everything in it. That is your home folder.' } : {})
+            }
+          }
+        }
+      })
+      const chosen = res?.outcome?.outcome === 'selected' ? res.outcome.optionId : 'none'
+      update(id, { sessionUpdate: 'tool_call_update', toolCallId, status: chosen === 'accept' ? 'completed' : 'failed' })
+      const why = res?._meta?.kiro?.rejectionReason
+      return `Shell: ${chosen}.${why ? ` Reason: ${why}` : ''}`
+    }
     if (/continuous|持续/i.test(msg)) {
       const everySeconds = Number(/every (\d+)/i.exec(msg)?.[1] || 60)
       return card(
@@ -496,6 +543,7 @@ function acp() {
     if (/one-?time|\bonce\b|一次性/i.test(msg)) return card('once')
     if (/\bpause\b/i.test(msg) && hasCard) return tool('control_task', { action: 'pause' }, 'Paused.')
     if (/\bresume\b/i.test(msg) && hasCard) return tool('control_task', { action: 'resume' }, 'Resumed.')
+    if (/\bstop\b/i.test(msg) && hasCard) return tool('control_task', { action: 'stop' }, 'I stopped the task.')
     if (/^(also|tell the worker)/i.test(msg)) return tool('relay_instruction', { text: msg }, 'I passed that on to the worker.')
     if (!hasCard) return 'Is this a one-time task or a continuous one? If continuous, how often should I check, and what counts as a change?'
     return `Here is where things stand. ${/^State: .*$/m.exec(said)?.[0] || 'State: unknown'}`
@@ -596,7 +644,7 @@ function acp() {
         agentCapabilities: {
           loadSession: true,
           promptCapabilities: { image: true, embeddedContext: true },
-          sessionCapabilities: { list: {}, fork: {}, delete: {}, title: {} },
+          sessionCapabilities: { list: {}, ...(process.env.MOCK_NO_FORK ? {} : { fork: {} }), delete: {}, title: {} },
           _meta: {
             kiro: {
               sessionSandbox: true,
@@ -636,17 +684,32 @@ function acp() {
       setTimeout(() => announce(p.sessionId), 30)
       return { modes: modes(s.mode), configOptions: config(s) }
     },
-    'session/fork': (p) => {
+    'session/fork': async (p) => {
       const from = reload(p.sessionId)
-      if (!from) throw { code: -32602, message: 'Unknown session' }
+      // The errors of kiro-cli 3.14.
+      const refuse = (details) => {
+        throw { code: -32603, message: 'Internal error', data: { details } }
+      }
+      // MOCK_SECOND_FORK: the second copy a process makes fails, answers late
+      // ('slow') or never ('hang').
+      if (++forks === 2) {
+        if (process.env.MOCK_SECOND_FORK === 'fail') refuse('No space left on device')
+        if (process.env.MOCK_SECOND_FORK === 'slow') await sleep(2000)
+        if (process.env.MOCK_SECOND_FORK === 'hang') await new Promise(() => {})
+      }
+      if (!from) refuse(`Parent session "${p.sessionId}" not found`)
+      if (!from.history.length) refuse('No effective messages to fork from')
       const id = newSession(p.cwd, from)
+      const { title, modeId } = p._meta?.kiro || {}
+      if (title) sessions[id].title = title
+      sessions[id].mode = modeId || from.mode
       if (p.cursorId) {
         const mid = p.cursorId.replace(/^cur-/, '')
         const idx = from.history.findIndex((h) => h.messageId === mid)
         if (idx >= 0) sessions[id].history = from.history.slice(0, idx)
-        save(id)
       }
-      return { sessionId: id, modes: modes(), configOptions: config(sessions[id]) }
+      save(id)
+      return { sessionId: id, modes: modes(sessions[id].mode), configOptions: config(sessions[id]) }
     },
     'session/delete': (p) => {
       if (reload(p.sessionId)) rmSync(sessionFile(p.sessionId), { force: true })

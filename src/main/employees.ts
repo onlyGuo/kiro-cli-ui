@@ -4,7 +4,7 @@
 
 import { app, BrowserWindow, ipcMain, Notification, powerSaveBlocker, type IpcMainInvokeEvent } from 'electron'
 import { join } from 'node:path'
-import { MCP_SERVER_NAME, type ConfirmOptions, type EmployeeEvent, type WatchProblem } from '../shared/employee'
+import { MCP_SERVER_NAME, type ConfirmOptions, type CreateInput, type EmployeeEvent, type WatchProblem } from '../shared/employee'
 import type { McpServerSpec, RpcResult } from '../shared/ipc'
 import { AcpConnection } from './acp'
 import { createEmployeeManager, type EmployeeManager, type EmployeeNotice } from './employee/manager'
@@ -184,6 +184,12 @@ function text(v: unknown, max: number): string {
   return v
 }
 
+/** A session to continue from. Its title is only shown and quoted, so a long one is cut. */
+function sourceSession(v: any): CreateInput['source'] {
+  if (v === undefined) return undefined
+  return { sessionId: text(v?.sessionId, 200), title: typeof v?.title === 'string' ? v.title.slice(0, 1000) : undefined }
+}
+
 function confirmOptions(o: any): ConfirmOptions {
   // Without the revision the user saw, a newer card could be started unread.
   if (!Number.isInteger(o?.proposalRev)) throw new Error('Invalid arguments')
@@ -198,6 +204,9 @@ function confirmOptions(o: any): ConfirmOptions {
   }
   return out
 }
+
+/** Hires whose session is still being copied, for the window's Cancel. */
+const hiring = new Map<string, AbortController>()
 
 function registerIpc(hooks: AppHooks) {
   const handle = (name: string, fn: (e: IpcMainInvokeEvent, ...args: any[]) => unknown) =>
@@ -235,12 +244,25 @@ function registerIpc(hooks: AppHooks) {
   handle('unwatch', (e, v) => {
     if (watching.get(e.sender.id) === text(v, 64)) watching.delete(e.sender.id)
   })
-  handle('create', (_e, input) => engine().create({ cwd: text(input?.cwd, 4096), task: text(input?.task, 20_000) }))
+  // The window names each hire with a token, so cancelCreate can stop it.
+  handle('create', async (e, input, token) => {
+    const employees = engine()
+    const key = `${e.sender.id}:${text(token, 64)}`
+    const abort = new AbortController()
+    hiring.set(key, abort)
+    try {
+      return await employees.create({ cwd: text(input?.cwd, 4096), task: text(input?.task, 20_000), source: sourceSession(input?.source) }, abort.signal)
+    } finally {
+      hiring.delete(key)
+    }
+  })
+  handle('cancelCreate', (e, token) => hiring.get(`${e.sender.id}:${text(token, 64)}`)?.abort())
   handle('send', (_e, v, message) => engine().send(text(v, 64), text(message, 20_000)))
   handle('confirm', (_e, v, options) => engine().confirm(text(v, 64), confirmOptions(options)))
   handle('pause', (_e, v) => engine().pause(text(v, 64)))
   handle('resume', (_e, v) => engine().resume(text(v, 64)))
   handle('stop', (_e, v) => engine().stop(text(v, 64)))
+  handle('stopReply', (_e, v) => engine().stopReply(text(v, 64)))
   handle('remove', async (_e, v) => {
     const id = text(v, 64)
     await engine().remove(id)

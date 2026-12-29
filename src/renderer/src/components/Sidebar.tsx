@@ -29,7 +29,7 @@ import { pickWorkspace } from '../views/ChatView'
 import { Dropdown, Field, Modal, Seg, Spinner, Switch } from './ui'
 import { useT } from '../lib/i18n'
 
-function SessionRow({ cwd, s }: { cwd: string; s: SessionSummary }) {
+function SessionRow({ cwd, s, untrusted }: { cwd: string; s: SessionSummary; untrusted: boolean }) {
   const t = useT()
   const active = useStore((st) => st.activeSessionId === s.sessionId && st.view === 'chat')
   const live = useStore((st) => st.sessions[s.sessionId])
@@ -73,6 +73,17 @@ function SessionRow({ cwd, s }: { cwd: string; s: SessionSummary }) {
                     setEditing(true)
                   }
                 },
+                // Its history has to be complete, and an employee cannot work in an untrusted workspace.
+                ...(untrusted || live?.running
+                  ? []
+                  : [
+                      {
+                        key: 'hire',
+                        label: t('Hand to a digital employee…'),
+                        icon: <BriefcaseBusiness size={13} />,
+                        onSelect: () => set({ view: 'employees', hireFrom: { cwd, sessionId: s.sessionId, title: live?.title || s.title || '' } })
+                      }
+                    ]),
                 {
                   key: 'delete',
                   label: t('Delete'),
@@ -189,7 +200,7 @@ function WorkspaceGroup({ ws }: { ws: WorkspacePref }) {
           )}
           {!list?.loading && !list?.error && items.length === 0 && <div className="sess muted small">{t('No sessions yet')}</div>}
           {shown.map((s) => (
-            <SessionRow key={s.sessionId} cwd={path} s={s} />
+            <SessionRow key={s.sessionId} cwd={path} s={s} untrusted={trust === 'untrusted'} />
           ))}
           {items.length > 8 && (
             <div className="sess muted small" onClick={() => setShowAll(!showAll)}>

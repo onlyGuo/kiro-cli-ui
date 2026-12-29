@@ -51,13 +51,21 @@ export interface UsageState {
 export type View = 'chat' | 'settings' | 'terminal' | 'employees'
 export type Inspector = null | 'context' | 'mcp' | 'tools' | 'usage' | 'hooks' | 'console' | 'log' | 'stderr' | 'help' | 'rewind'
 
+/** A chat session to hire a digital employee from. */
+export interface HireFrom {
+  cwd: string
+  sessionId: string
+  title: string
+}
+
 interface State {
   prefs: Prefs | null
   cli: CliInfo | null
   conns: Record<string, ConnInfo>
   connByCwd: Record<string, string>
   sessions: Record<string, SessionState>
-  lists: Record<string, { loading: boolean; items: SessionSummary[]; error?: string }>
+  /** `more`: kiro-cli had further pages that were not fetched. */
+  lists: Record<string, { loading: boolean; items: SessionSummary[]; error?: string; more?: boolean }>
   activeCwd: string | null
   activeSessionId: string | null
   view: View
@@ -77,6 +85,8 @@ interface State {
   /** Side chats and worker sessions of the ones opened in this window. */
   employeeChats: Record<string, ChatEntry[]>
   employeeWork: Record<string, SessionState>
+  /** Asks the Digital employees view to open its New dialog on this session. */
+  hireFrom: HireFrom | null
 }
 
 export const useStore = create<State>(() => ({
@@ -101,7 +111,8 @@ export const useStore = create<State>(() => ({
   employeesLoaded: false,
   employeeId: null,
   employeeChats: {},
-  employeeWork: {}
+  employeeWork: {},
+  hireFrom: null
 }))
 
 export const get = useStore.getState

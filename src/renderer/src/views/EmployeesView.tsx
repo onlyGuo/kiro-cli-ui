@@ -1,40 +1,71 @@
 import { ArrowLeft, BriefcaseBusiness, FolderOpen, PictureInPicture2, Plus, Trash2 } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { Employee } from '../../../shared/employee'
 import { EmployeeActivity, EmployeeWork } from '../components/EmployeeActivity'
 import { EmployeeChat } from '../components/EmployeeChat'
 import { EmployeeControls, StatusPill } from '../components/EmployeeControls'
 import { TaskCardView } from '../components/TaskCardView'
 import { Modal, Seg, Spinner } from '../components/ui'
-import { api, basename } from '../lib/api'
-import { addWorkspace } from '../lib/client'
-import { createEmployee, engineText, openSmallWindow, removeEmployee, watchText } from '../lib/employees'
+import { api, basename, relTime } from '../lib/api'
+import { addWorkspace, loadSession, refreshList, sessionListed } from '../lib/client'
+import { createEmployee, employeeSessions, engineText, openSmallWindow, removeEmployee, watchText } from '../lib/employees'
 import { useT } from '../lib/i18n'
-import { set, useStore } from '../lib/store'
+import { get, set, toast, useStore, type HireFrom, type SessionSummary } from '../lib/store'
 
 type Tab = 'chat' | 'card' | 'activity' | 'work'
 
-function NewEmployee({ onClose, onCreated }: { onClose: () => void; onCreated: () => void }) {
+function NewEmployee({ from, onClose, onCreated }: { from?: HireFrom; onClose: () => void; onCreated: () => void }) {
   const t = useT()
   const workspaces = useStore((s) => s.prefs?.workspaces ?? [])
   const activeCwd = useStore((s) => s.activeCwd)
+  const sessions = useStore((s) => s.sessions)
+  const employees = useStore((s) => s.employees)
   const [cwd, setCwd] = useState(() => {
+    if (from) return from.cwd
     const usable = workspaces.filter((w) => w.trust !== 'untrusted')
     return (usable.find((w) => w.path === activeCwd) ?? usable[0])?.path ?? ''
   })
   const [task, setTask] = useState('')
   const [busy, setBusy] = useState(false)
+  const [sessionId, setSessionId] = useState(from?.sessionId ?? '')
+  const list = useStore((s) => s.lists[cwd])
 
+  useEffect(() => {
+    if (cwd) void refreshList(cwd)
+  }, [cwd])
+  const hidden = employeeSessions(employees)
+  const choices: SessionSummary[] = (list?.items ?? []).filter((x) => !hidden.has(x.sessionId))
+  // The one chosen in the sidebar stays listed while the list loads.
+  if (from?.cwd === cwd && !choices.some((x) => x.sessionId === from.sessionId)) choices.unshift(from)
+  const chosen = choices.find((x) => x.sessionId === sessionId)
+  const titleOf = (x: SessionSummary) => sessions[x.sessionId]?.title || x.title || ''
+  // Its history is still being written.
+  const running = (x: SessionSummary) => !!sessions[x.sessionId]?.running
+  const ready = !!cwd && !!task.trim() && !busy && !(chosen && running(chosen))
+
+  const chooseWorkspace = (path: string) => {
+    setCwd(path)
+    setSessionId('')
+  }
   const pick = async () => {
     const p = await api.dialog.pickFolder()
     if (!p) return
     await addWorkspace(p)
-    setCwd(p)
+    chooseWorkspace(p)
+  }
+  // The hire under way. Closing the dialog (Cancel, Escape, a click outside) cancels it.
+  const hiring = useRef<AbortController | null>(null)
+  const cancel = () => {
+    hiring.current?.abort()
+    onClose()
   }
   const create = async () => {
-    if (!cwd || !task.trim() || busy) return
+    if (!ready) return
     setBusy(true)
-    const ok = await createEmployee(cwd, task.trim())
+    const { signal } = (hiring.current = new AbortController())
+    const ok = await createEmployee(cwd, task.trim(), chosen && { sessionId: chosen.sessionId, title: titleOf(chosen) }, signal)
+    // Cancelled: the dialog is gone.
+    if (signal.aborted) return
     setBusy(false)
     if (!ok) return
     onCreated()
@@ -44,13 +75,13 @@ function NewEmployee({ onClose, onCreated }: { onClose: () => void; onCreated: (
   return (
     <Modal
       title={t('New digital employee')}
-      onClose={onClose}
+      onClose={cancel}
       footer={
         <>
-          <button className="btn" onClick={onClose}>
+          <button className="btn" onClick={cancel}>
             {t('Cancel')}
           </button>
-          <button className="btn accent" disabled={!cwd || !task.trim() || busy} onClick={create}>
+          <button className="btn accent" disabled={!ready} onClick={create}>
             {busy && <Spinner size={13} />} {t('Create')}
           </button>
         </>
@@ -61,7 +92,7 @@ function NewEmployee({ onClose, onCreated }: { onClose: () => void; onCreated: (
           {t('Workspace')}
         </label>
         <div className="row">
-          <select id="emp-workspace" className="select grow" value={cwd} onChange={(e) => setCwd(e.target.value)}>
+          <select id="emp-workspace" className="select grow" value={cwd} onChange={(e) => chooseWorkspace(e.target.value)}>
             {!cwd && <option value="">{t('Choose a workspace')}</option>}
             {workspaces.map((w) => (
               <option key={w.path} value={w.path} disabled={w.trust === 'untrusted'}>
@@ -77,6 +108,27 @@ function NewEmployee({ onClose, onCreated }: { onClose: () => void; onCreated: (
         {workspaces.some((w) => w.trust === 'untrusted') && (
           <div className="small muted">{t('Untrusted workspaces cannot be chosen: a digital employee approves its own tool calls.')}</div>
         )}
+        <label className="label" htmlFor="emp-source">
+          {t('Continue from a session (optional)')}
+        </label>
+        <select id="emp-source" className="select" value={chosen ? sessionId : ''} onChange={(e) => setSessionId(e.target.value)}>
+          <option value="">{t('None, start fresh')}</option>
+          {choices.map((x) => (
+            <option key={x.sessionId} value={x.sessionId} disabled={running(x)}>
+              {[titleOf(x) || t('Untitled session'), relTime(x.updatedAt), running(x) ? t('running') : ''].filter(Boolean).join(' · ')}
+            </option>
+          ))}
+        </select>
+        {list?.error && !choices.length && (
+          <div className="small muted" title={list.error}>
+            {t('Sessions unavailable')}
+          </div>
+        )}
+        {chosen && (
+          <div className="small muted">
+            {t('It gets a copy of this session as it is now. The original stays as it is, and later messages there are not copied. The history goes with every reply and wake, so a long session costs more credits.')}
+          </div>
+        )}
         <label className="label" htmlFor="emp-task">
           {t('Task')}
         </label>
@@ -87,13 +139,13 @@ function NewEmployee({ onClose, onCreated }: { onClose: () => void; onCreated: (
           rows={5}
           maxLength={20_000}
           value={task}
-          placeholder={t('For example: watch ./inbox and summarize every new file into summary.md')}
+          placeholder={chosen ? t('For example: carry on with the work in this session') : t('For example: watch ./inbox and summarize every new file into summary.md')}
           onChange={(e) => setTask(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing) void create()
           }}
         />
-        <div className="small muted">{t('It asks what it needs to know first. Nothing runs until you confirm its task card.')}</div>
+        <div className="small muted">{t('It asks what it needs to know first. The task starts once you confirm its task card, and its tool requests are approved automatically, in the chat too.')}</div>
       </div>
     </Modal>
   )
@@ -129,6 +181,12 @@ function CardTab({ e }: { e: Employee }) {
 
 function Detail({ e, tab, setTab }: { e: Employee; tab: Tab; setTab: (tab: Tab) => void }) {
   const t = useT()
+  const openSource = async () => {
+    const { sessionId } = e.source!
+    // kiro-cli opens a deleted session as an empty one, so see that it is still there.
+    if (!get().sessions[sessionId] && !(await sessionListed(e.cwd, sessionId))) return toast(t('That session no longer exists'), 'warning')
+    await loadSession(e.cwd, sessionId)
+  }
   return (
     <section className="emp-detail">
       <div className="emp-head">
@@ -151,6 +209,13 @@ function Detail({ e, tab, setTab }: { e: Employee; tab: Tab; setTab: (tab: Tab) 
       <div className="emp-cwd ellipsis" title={e.cwd}>
         {e.cwd}
       </div>
+      {e.source && (
+        <div className="emp-source">
+          <button className="ellipsis" title={t('Open the original session')} onClick={openSource}>
+            {t('Inherited from: {title}', { title: e.source.title || t('Untitled session') })}
+          </button>
+        </div>
+      )}
       <Banner e={e} />
       <div className="emp-tabs">
         <Seg
@@ -184,9 +249,18 @@ export function EmployeesView() {
   const t = useT()
   const employees = useStore((s) => s.employees)
   const id = useStore((s) => s.employeeId)
+  const hireFrom = useStore((s) => s.hireFrom)
   const selected = employees.find((e) => e.id === id) ?? employees[0]
-  const [creating, setCreating] = useState(false)
+  /** The New dialog, when open. */
+  const [creating, setCreating] = useState<{ from?: HireFrom } | null>(null)
   const [tab, setTab] = useState<Tab>('chat')
+
+  // Asked for from a session in the sidebar: taken once, so it cannot reopen.
+  useEffect(() => {
+    if (!hireFrom) return
+    setCreating({ from: hireFrom })
+    set({ hireFrom: null })
+  }, [hireFrom])
 
   return (
     <div className="chat">
@@ -206,14 +280,14 @@ export function EmployeesView() {
           <p className="muted emp-intro">
             {t('Give it a long-running task. It asks whether to do it once or keep watching, then works on its own when something happens. You can chat with it at any time.')}
           </p>
-          <button className="btn accent" onClick={() => setCreating(true)}>
+          <button className="btn accent" onClick={() => setCreating({})}>
             <Plus size={14} /> {t('New digital employee')}
           </button>
         </div>
       ) : (
         <div className="emp-body">
           <nav className="emp-list">
-            <button className="btn" onClick={() => setCreating(true)}>
+            <button className="btn" onClick={() => setCreating({})}>
               <Plus size={14} /> {t('New digital employee')}
             </button>
             {employees.map((e) => (
@@ -229,7 +303,7 @@ export function EmployeesView() {
           <Detail key={selected.id} e={selected} tab={tab} setTab={setTab} />
         </div>
       )}
-      {creating && <NewEmployee onClose={() => setCreating(false)} onCreated={() => setTab('chat')} />}
+      {creating && <NewEmployee from={creating.from} onClose={() => setCreating(null)} onCreated={() => setTab('chat')} />}
     </div>
   )
 }

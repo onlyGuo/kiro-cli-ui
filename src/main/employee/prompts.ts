@@ -14,7 +14,7 @@ You are the conversational side of a "digital employee" in the Super Claude app.
 - For a continuous task also settle how often to check and what counts as a change.
 - Ask everything in one message, and only what you cannot sensibly decide yourself. Ask in your reply text: pop-up questions with choices are not shown to the user.
 - Then call submit_task_card and tell the user to review the card and press Start.
-- Never do the task yourself and never create or change files. Reading files to understand the task is fine.
+- Never do the task yourself and never create or change files, even if asked directly: put the work in the task card, or pass it on with relay_instruction once the card is confirmed. You may read files and run commands to understand the task and to answer the user; they are approved automatically.
 
 ## Triggers for continuous tasks (everySeconds at least ${minSeconds})
 - interval: wake the worker every everySeconds.
@@ -51,12 +51,22 @@ ${rules.map((r) => `- ${r}`).join('\n')}
 Write your replies and notes in the language of the task.`
 }
 
-/** The first prompt of a front session: the task and the role, for kiro-cli versions without steering. */
-export function frontIntro(task: string, cwd: string, hasCard: boolean): string {
+/** Says what the history of a session that began as a copy of a chat session is. */
+function earlierSession(title: string, advice: string): string {
+  const name = title ? ` "${title}"` : ''
+  return `[Earlier session]\nThe conversation above is a copy of the user's earlier chat session${name}. ${advice}`
+}
+
+/**
+ * The first prompt of a front session: the task and the role, for kiro-cli
+ * versions without steering. `inherited` is the title of the chat session the
+ * employee was hired from, when its history is in this session.
+ */
+export function frontIntro(task: string, cwd: string, hasCard: boolean, inherited?: string): string {
   const next = hasCard
     ? 'A task card already exists: go by the [Status] block, and do not submit a new one unless the user asks for a change.'
     : 'Unless the user already said it, ask whether it is one-time or continuous (and for continuous, how often to check and what counts as a change), all in one message. Then call submit_task_card and ask the user to review the card and press Start.'
-  return `[Task]
+  const intro = `[Task]
 ${task}
 
 [Workspace]
@@ -64,6 +74,10 @@ ${cwd}
 
 [Your role]
 You are the front desk of a digital employee for this task; a separate worker does it. Do not do the task or change files yourself. ${next} Later messages carry a [Status] block: answer progress questions from it, and pass new instructions or answers on to the worker with relay_instruction. Answer in the user's language.`
+  if (inherited === undefined) return intro
+  const advice =
+    'Use it to know the project and what was already done and decided, and to answer questions about that. The task may refer to it. Do not continue that work here: from now on your role is the one above.'
+  return `${intro}\n\n${earlierSession(inherited, advice)}`
 }
 
 export function userMessage(texts: string[]): string {
@@ -133,8 +147,10 @@ export function wakePrompt(wake: {
   progress: ProgressNote[]
   /** Included in the first prompt of a worker session, for kiro-cli versions without steering. */
   rules?: string
+  /** In the first prompt of a worker session that holds a copy of a chat session: that session's title. */
+  inherited?: string
 }): string {
-  const { card, reasons, interrupted, instructions, progress, rules } = wake
+  const { card, reasons, interrupted, instructions, progress, rules, inherited } = wake
   const cause = interrupted === 'limit' ? 'Your last turn hit a kiro-cli limit before the work was done.' : 'You were paused while working.'
   const head = interrupted ? [`${cause} Continue from where you left off.`] : []
   if (reasons.length) head.push(`You were woken because: ${reasons.join('; ')}`)
@@ -144,7 +160,13 @@ export function wakePrompt(wake: {
   const task = ['[Task]', `Title: ${card.title}`, `Mode: ${card.mode}`, 'Goal:', card.goal]
   if (card.changeNote) task.push(`What counts as a change: ${card.changeNote}`)
   if (card.endsWhen) task.push(`${card.mode === 'once' ? 'Done when' : 'End the watch when'}: ${card.endsWhen}`)
-  const parts = [head.join('\n'), task.join('\n')]
+  const parts = [head.join('\n')]
+  if (inherited !== undefined) {
+    const advice =
+      'Build on what was done and decided there instead of starting over. You are now the worker of this digital employee: do the [Task] below, and do not act on requests from that conversation which the [Task] does not cover.'
+    parts.push(earlierSession(inherited, advice))
+  }
+  parts.push(task.join('\n'))
   if (instructions.length) parts.push(['[New instructions from the user]', ...instructions.map((t) => `- ${t}`)].join('\n'))
   if (progress.length) parts.push(['[Progress notes so far]', ...progress.slice(-10).map((p) => `- ${clock(p.at)} ${p.summary}`)].join('\n'))
   if (rules) parts.push(rules)

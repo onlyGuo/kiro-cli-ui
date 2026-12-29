@@ -1,0 +1,26 @@
+{
+  "id": "FEAT-001",
+  "type": "chore",
+  "description": "Environment baseline: confirm the committed tree (af23b6f) typechecks, tests, builds and passes e2e before changing anything.",
+  "status": "completed",
+  "steps": [
+    "Run `git status --short` and `git log --oneline -3` (expected: only .agents/tasks/task-employee-inherit-session/ untracked, HEAD af23b6f).",
+    "Check `node -v` and that node_modules is present; run `npm install` only if a dependency is missing.",
+    "Run `npm run typecheck`.",
+    "Run `npm test` (about 4 minutes; use a timeout of at least 600000 ms).",
+    "Run `npm run build`.",
+    "Run `node scripts/e2e.mjs /tmp/sc-e2e-baseline`.",
+    "Record versions, pass/fail counts and any failure in `findings`. Do not change source files."
+  ],
+  "acceptance_criteria": [
+    "typecheck, test, build and e2e results are recorded in findings",
+    "No source file is modified"
+  ],
+  "verification": [
+    "npm run typecheck && npm test && npm run build",
+    "node scripts/e2e.mjs /tmp/sc-e2e-baseline",
+    "git status --short shows no change under src/, test/, scripts/ or README.md"
+  ],
+  "blocked_reason": null,
+  "findings": "Baseline on af23b6f passes (run 2026-12-28). Versions: Node v24.15.0, npm 11.12.1, electron 45.8.0, electron-vite 6.0.0, vite 8.4.4, typescript 7.0.2, playwright-core 1.66.0. node_modules is complete; npm install was not run. `npm run typecheck`: pass. `npm test`: 96 tests, 96 pass, 0 fail, 0 skipped, 239 s. The test log lines 'digital employee <uuid>: skipped, Expected property name ...' are expected: test/employee.test.ts (around line 521) writes a broken record on purpose. `npm run build`: pass. `node scripts/e2e.mjs /tmp/sc-e2e-baseline`: all steps passed, 59 s; the folder already held screenshots from a Dec 25 run, which this run overwrote. Afterwards git status showed only .agents/tasks/task-employee-inherit-session/ untracked and no diff against HEAD, no test or e2e processes were left, and the installed Super Claude.app was still running. Nothing was committed."
+}

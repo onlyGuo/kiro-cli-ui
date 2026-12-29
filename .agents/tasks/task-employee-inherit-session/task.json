@@ -1,0 +1,23 @@
+{
+  "task_id": "task-employee-inherit-session",
+  "task_description": "Fix the digital employee side chat having tool calls rejected (approve everything for digital employees, per the user's mid-task message), and let a digital employee be hired from an existing chat session of a workspace, inheriting its history.",
+  "status": "completed",
+  "feature_order": ["FEAT-001", "FEAT-002", "FEAT-003"],
+  "blocked_reason": null,
+  "verification": {
+    "build": "pass",
+    "tests": "pass",
+    "test_quality": "pass",
+    "summary": "After the review fix round the planner re-ran npm run typecheck, npm run build, npm test (102/102, 252 s) and node scripts/e2e.mjs twice (all steps passed both times). Before the fix round the planner also ran the real engine against the real kiro-cli 3.14.0 with an isolated KIRO_HOME and a synthetic source session, answering session/prompt locally (no credits): two forks, both loaded, first front and worker prompts carry the inherited note, copies in vibe mode, source unchanged. No real model turn, so inherited context quality, the rejectionReason text reaching the model and cancelling a running side-chat turn are unverified on the real CLI."
+  },
+  "review": {
+    "fix_rounds": 1,
+    "verdicts": ["v1 NEEDS_CHANGES (1 blocking: a side-chat turn could not be stopped)", "v2 APPROVED"],
+    "remaining_issues": [
+      "No paid turn on the real kiro-cli (needs the user's consent).",
+      "The installed /Applications/Super Claude.app is unchanged until a new build is installed.",
+      "An employee that already exists cannot be attached to a session (delete and hire again).",
+      "Out of scope, found while planning: on kiro-cli 3.14.0 the chat view's fork-from-a-message sends a top-level cursorId, which session/fork ignores (it reads _meta.kiro.messageId), so it copies the whole session."
+    ]
+  }
+}
