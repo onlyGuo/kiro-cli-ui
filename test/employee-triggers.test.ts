@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, unl
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { changeLines, dayKey, describeChanges, diffSnapshots, isEmptyDiff, runCheckScript, splitDiff, takeSnapshot } from '../src/main/employee/triggers.ts'
+import { changeLines, dayKey, describeChanges, diffSnapshots, isEmptyDiff, mentionsFolder, runCheckScript, splitDiff, takeSnapshot } from '../src/main/employee/triggers.ts'
 import type { WatchProblem } from '../src/shared/employee.ts'
 
 function workspace() {
@@ -132,4 +132,13 @@ test('watched paths that are missing, unreadable or past the entry cap are repor
 test('dayKey is the local calendar day', () => {
   assert.equal(dayKey(new Date(2026, 0, 5, 23, 59).getTime()), '2026-01-05')
   assert.equal(dayKey(new Date(2026, 10, 30, 0, 0).getTime()), '2026-11-30')
+})
+
+test('a script names a folder in full or from the home folder, not by a longer name', () => {
+  const named = (script: string, folder = '/Users/me/proj') => mentionsFolder(script, folder, '/Users/me')
+  for (const script of ['ls /Users/me/proj', 'ls "/Users/me/proj/inbox"', 'cd ~/proj && ls', 'ls $HOME/proj/x', 'ls "${HOME}/proj"']) assert.ok(named(script), script)
+  for (const script of ['ls /Users/me/proj-old', 'ls /Users/me/proj.bak', 'ls ~/proj2', 'ls /Users/me/other', 'ls proj/inbox']) assert.ok(!named(script), script)
+  // Regex characters and non-ASCII names are taken as they are.
+  assert.ok(named('ls "/tmp/a+b (1)/x"', '/tmp/a+b (1)'))
+  assert.ok(!named('ls /tmp/项目旧', '/tmp/项目'))
 })

@@ -33,7 +33,12 @@ export interface CliInfo {
 }
 
 export interface WorkspacePref {
+  /** The main folder: the agent process starts here, and it is the project's key. */
   path: string
+  /** More folders the agent reads and writes in, sent as ACP additionalDirectories. */
+  extraFolders?: string[]
+  /** Earlier main folders, most recent first, so their sessions stay listed. */
+  previousPaths?: string[]
   name: string
   trust: 'trusted' | 'untrusted'
   lastOpened: number

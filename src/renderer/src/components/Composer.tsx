@@ -19,6 +19,7 @@ import {
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { ApprovalPreset } from '../../../shared/ipc'
+import { extraFolders, mentionList } from '../../../shared/workspace'
 import { api, basename } from '../lib/api'
 import { cancelTurn, caps, removeQueued, sendPrompt, setConfig, setMode, updateWorkspace } from '../lib/client'
 import { effortOption, flatOptions, modelOption, modeOption, paletteEntries, runSlash, type PaletteEntry } from '../lib/commands'
@@ -176,6 +177,18 @@ function OptionRow({ session, option }: { session: SessionState; option: ConfigO
 
 const OFFICE = /\.(pptx|docx|xlsx)$/i
 
+/** A file offered for an @mention. */
+interface Mention {
+  label: string
+  path: string
+}
+
+/** The files of the project's folders. */
+async function mentionFiles(cwd: string, extras: string[]): Promise<Mention[]> {
+  const folders = [cwd, ...extras]
+  return mentionList(folders, await Promise.all(folders.map((f) => api.fs.workspaceFiles(f))))
+}
+
 /**
  * The prompt block for a file. The agent reads Office files as zip bytes, so
  * their text goes along as embedded context; other files are linked.
@@ -204,7 +217,8 @@ export function Composer({ session }: { session: SessionState }) {
   const [expanded, setExpanded] = useState(false)
   const [popupSel, setPopupSel] = useState(0)
   const [caret, setCaret] = useState(0)
-  const [files, setFiles] = useState<string[] | null>(null)
+  // The files offered for @mentions, and which folders they were listed from.
+  const [files, setFiles] = useState<{ folders: string; list: Mention[] } | null>(null)
   const [openId, setOpenId] = useState<string | null>(null)
   const [histIdx, setHistIdx] = useState(-1)
   const ta = useRef<HTMLTextAreaElement>(null)
@@ -320,11 +334,17 @@ export function Composer({ session }: { session: SessionState }) {
   const slashMatch = /^\/(\S*)$/.exec(before)
   const mentionMatch = /(?:^|\s)@([^\s@]*)$/.exec(before)
 
-  useEffect(() => {
-    if (mentionMatch && files === null) api.fs.workspaceFiles(session.cwd).then(setFiles)
-  }, [!!mentionMatch, session.cwd]) // eslint-disable-line react-hooks/exhaustive-deps
+  const ws = prefs?.workspaces.find((w) => w.path === session.cwd)
+  const extras = ws ? extraFolders(ws) : []
+  const folders = [session.cwd, ...extras].join('\n')
+  // The list is listed again once the project's folders change.
+  const wanted = useRef(folders)
+  wanted.current = folders
+  const mentionable = files?.folders === folders ? files.list : null
 
-  useEffect(() => setFiles(null), [session.cwd])
+  useEffect(() => {
+    if (mentionMatch && !mentionable) mentionFiles(session.cwd, extras).then((list) => wanted.current === folders && setFiles({ folders, list }))
+  }, [!!mentionMatch, folders]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const slashItems: PaletteEntry[] = useMemo(() => {
     if (!slashMatch) return []
@@ -337,16 +357,16 @@ export function Composer({ session }: { session: SessionState }) {
       .map((x) => x.e)
   }, [slashMatch?.[1], session.commands]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const mentionItems: string[] = useMemo(() => {
-    if (!mentionMatch || !files) return []
+  const mentionItems: Mention[] = useMemo(() => {
+    if (!mentionMatch || !mentionable) return []
     const q = mentionMatch[1]
-    return files
-      .map((f) => ({ f, score: fuzzy(q, f) }))
+    return mentionable
+      .map((f) => ({ f, score: fuzzy(q, f.label) }))
       .filter((x) => x.score >= 0)
       .sort((a, b) => b.score - a.score)
       .slice(0, 30)
       .map((x) => x.f)
-  }, [mentionMatch?.[1], files]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [mentionMatch?.[1], mentionable]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const popup: 'slash' | 'mention' | null = slashItems.length ? 'slash' : mentionMatch ? 'mention' : null
   const popupLen = popup === 'slash' ? slashItems.length : mentionItems.length
@@ -367,13 +387,12 @@ export function Composer({ session }: { session: SessionState }) {
     })
   }
 
-  const pickMention = (rel: string) => {
+  const pickMention = (f: Mention) => {
     const start = caret - (mentionMatch?.[1].length || 0) - 1
-    const next = text.slice(0, start) + '@' + rel + ' ' + text.slice(caret)
+    const next = text.slice(0, start) + '@' + f.label + ' ' + text.slice(caret)
     setText(next)
-    const abs = session.cwd.replace(/[\\/]$/, '') + '/' + rel
-    setLinks((x) => (x.some((l) => l.path === abs) ? x : [...x, { path: abs, name: rel }]))
-    const pos = start + rel.length + 2
+    setLinks((x) => (x.some((l) => l.path === f.path) ? x : [...x, { path: f.path, name: f.label }]))
+    const pos = start + f.label.length + 2
     requestAnimationFrame(() => {
       ta.current?.setSelectionRange(pos, pos)
       setCaret(pos)
@@ -494,7 +513,7 @@ export function Composer({ session }: { session: SessionState }) {
   }
 
   // A workspace override, set in project settings, wins over the global preset.
-  const wsPreset = prefs?.workspaces.find((w) => w.path === session.cwd)?.approvalPreset
+  const wsPreset = ws?.approvalPreset
   const preset = PRESETS.find((p) => p.value === (wsPreset || prefs?.approvalPreset || 'ask'))!
   // The chip shows how tools are approved right now: kiro-cli's live
   // autopilot option when the session has one, otherwise the preset.
@@ -555,15 +574,15 @@ export function Composer({ session }: { session: SessionState }) {
                 </button>
               ))}
             {popup === 'mention' &&
-              (files === null ? (
+              (!mentionable ? (
                 <div className="menu-item muted">{t('Indexing files…')}</div>
               ) : mentionItems.length === 0 ? (
                 <div className="menu-item muted">{t('No matching files')}</div>
               ) : (
                 mentionItems.map((f, i) => (
-                  <button key={f} className={`menu-item ${i === popupSel ? 'sel' : ''}`} onMouseEnter={() => setPopupSel(i)} onClick={() => pickMention(f)}>
+                  <button key={f.path} className={`menu-item ${i === popupSel ? 'sel' : ''}`} onMouseEnter={() => setPopupSel(i)} onClick={() => pickMention(f)}>
                     <AtSign size={13} className="muted" />
-                    <span className="mono ellipsis">{f}</span>
+                    <span className="mono ellipsis">{f.label}</span>
                   </button>
                 ))
               ))}

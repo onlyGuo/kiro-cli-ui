@@ -61,6 +61,11 @@ export function stopEmployees() {
   void manager?.shutdown()
 }
 
+/** Moves the digital employees of a project whose main folder changed. */
+export function relocateEmployees(from: string, to: string) {
+  manager?.relocate(from, to)
+}
+
 function broadcast(event: EmployeeEvent) {
   for (const w of BrowserWindow.getAllWindows()) {
     if (w.isDestroyed()) continue
@@ -122,7 +127,8 @@ const NOTICE_TITLES: Record<EmployeeNotice['kind'], [string, string]> = {
   error: ['{name} ran into an error', '「{name}」出错了'],
   report: ['Report from {name}', '「{name}」的汇报'],
   signin: ['{name} needs a sign-in', '「{name}」需要登录'],
-  watch: ['{name} cannot see a watched path', '「{name}」看不到监听的文件']
+  watch: ['{name} cannot see a watched path', '「{name}」看不到监听的文件'],
+  folder: ['{name} cannot find its project folder', '「{name}」找不到项目文件夹']
 }
 
 /** The engine's codes; other notice text comes from the agent. */
@@ -137,7 +143,8 @@ const NOTICE_TEXT = new Map<string, [string, string]>([
 const WATCH_TEXT: Record<WatchProblem['problem'], [string, string]> = {
   missing: ['{path} does not exist.', '{path} 不存在。'],
   unreadable: ['{path} cannot be read.', '无法读取 {path}。'],
-  'too-large': ['{path} has too many files: changes past 20000 are not seen.', '{path} 里的文件太多，超过 20000 个以后的改动看不到。']
+  'too-large': ['{path} has too many files: changes past 20000 are not seen.', '{path} 里的文件太多，超过 20000 个以后的改动看不到。'],
+  'no-folder': ['{path} does not exist. If it moved, choose its new location in Project settings.', '{path} 不存在。如果换了位置，请在“项目设置”中选择它的新位置。']
 }
 
 function noticeBody(n: EmployeeNotice, i: 0 | 1): string {
@@ -147,7 +154,7 @@ function noticeBody(n: EmployeeNotice, i: 0 | 1): string {
       `请在它所在工作区任一对话的“MCP 服务器”面板中登录 ${n.text}，下一轮执行就能用上。`
     ][i]
   }
-  if (n.kind === 'watch') {
+  if (n.kind === 'watch' || n.kind === 'folder') {
     const colon = n.text.indexOf(':')
     const problem = WATCH_TEXT[n.text.slice(0, colon) as WatchProblem['problem']]
     return problem[i].replace('{path}', () => n.text.slice(colon + 1))

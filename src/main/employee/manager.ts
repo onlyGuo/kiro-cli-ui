@@ -5,16 +5,17 @@
 // and has no Electron imports: everything it uses is passed in.
 
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { isAbsolute, join, resolve, sep } from 'node:path'
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { MCP_SERVER_NAME, validateProposal } from '../../shared/employee.ts'
 import type { ChatEntry, ConfirmOptions, CreateInput, Employee, EmployeeEvent, Instruction, PauseReason, SourceSession, SystemCode, TaskCard, Wake, WatchProblem } from '../../shared/employee.ts'
 import type { ConnectOptions, McpServerSpec, Prefs } from '../../shared/ipc.ts'
-import { AgentClient, AgentError, choosePermission, isSessionGone } from './agent.ts'
+import { extraFolders } from '../../shared/workspace.ts'
+import { AgentClient, AgentError, choosePermission, isSessionGone, realPath } from './agent.ts'
 import type { Role, SpawnAgent } from './agent.ts'
-import { frontIntro, frontSteering, revisionNote, statusBlock, userMessage, wakePrompt, workerSteering } from './prompts.ts'
-import { changeLines, dayKey, describeChanges, diffSnapshots, filterDiff, isEmptyDiff, pathLabel, resolvePath, runCheckScript, splitDiff, takeSnapshot } from './triggers.ts'
+import { frontIntro, frontSteering, movedNote, revisionNote, statusBlock, userMessage, wakePrompt, workerSteering } from './prompts.ts'
+import { changeLines, dayKey, describeChanges, diffSnapshots, filterDiff, isEmptyDiff, mentionsFolder, pathLabel, resolvePath, runCheckScript, splitDiff, takeSnapshot } from './triggers.ts'
 import type { Snapshot, SnapshotDiff } from './triggers.ts'
 
 export interface Timing {
@@ -47,7 +48,8 @@ const DEFAULT_TIMING: Timing = {
 
 export interface EmployeeNotice {
   id: string
-  kind: 'finished' | 'question' | 'limit' | 'error' | 'report' | 'signin' | 'watch'
+  /** 'folder': the project folder does not exist; 'watch' and 'folder' text is '<problem>:<path>'. */
+  kind: 'finished' | 'question' | 'limit' | 'error' | 'report' | 'signin' | 'watch' | 'folder'
   name: string
   text: string
 }
@@ -105,11 +107,21 @@ interface Internal {
   signIns: string[]
   /** Watch problems the user was told about under this card. */
   watchTold: string[]
+  /** Missing extra folders of the project the user was told about. */
+  leftOut: string[]
+  /**
+   * The main folder each session knows, after the project moved away from it:
+   * its next prompt says so, until one gets through.
+   */
+  movedFront?: string
+  movedWorker?: string
 }
 
 interface Run {
   /** The card the run's session and prompt were set up with. */
   card: TaskCard
+  /** The folder they were set up in, which the paths of its tool calls are in. */
+  cwd: string
   /** The session has the computer server. */
   computer: boolean
   wake: Wake
@@ -140,8 +152,9 @@ interface Run {
 
 interface Front {
   client: AgentClient | null
-  /** Trust the process was started with. */
+  /** Trust and extra folders the process was started with. */
   trust?: ConnectOptions['trust']
+  folders?: string
   closing: Promise<unknown>
   /** User messages to send; null introduces the task. */
   queue: (string | null)[]
@@ -182,6 +195,8 @@ interface Rec {
   front: Front
   worker: Worker
   run: Run | null
+  /** A round that ended while the main folder was missing, until folderBack applies it to the files. */
+  unread?: { run: Run; done: boolean }
   checking?: AbortController
   /** Set while a check script runs. */
   script?: AbortSignal
@@ -213,6 +228,44 @@ function watches(card: TaskCard, file: string, cwd: string): boolean {
     const root = resolvePath(cwd, p)
     return file === root || file.startsWith(join(root, sep))
   })
+}
+
+/** Maps a file the card watched with the main folder at `from` to where it is watched with it at `to`. */
+function relocator(card: TaskCard | undefined, from: string, to: string): (file: string) => string {
+  const paths = card?.trigger?.type === 'files' ? card.trigger.paths : []
+  // Absolute and ~ paths mean the same files after the move.
+  const roots = paths.map((p) => [resolvePath(from, p), resolvePath(to, p)]).filter(([was, is]) => was !== is)
+  return (file) => {
+    const root = roots.find(([was]) => file === was || file.startsWith(join(was, sep)))
+    return root ? join(root[1], relative(root[0], file)) : file
+  }
+}
+
+function rekey(snapshot: Snapshot, move: (file: string) => string): Snapshot {
+  return Object.fromEntries(Object.entries(snapshot).map(([file, stat]) => [move(file), stat]))
+}
+
+/** Moves the paths a run holds along with the project's folder. */
+function moveRun(run: Run, move: (file: string) => string) {
+  run.snapshot &&= rekey(run.snapshot, move)
+  if (run.changes) run.changes = { added: run.changes.added.map(move), modified: run.changes.modified.map(move), removed: run.changes.removed.map(move) }
+  run.held &&= new Set([...run.held].map(move))
+}
+
+/**
+ * The baseline of a files watch whose project switched to another folder, the old
+ * one still being there. It starts from what the new folder holds (`current`), as
+ * when a card is confirmed: nothing in it is news, and nothing left behind counts
+ * as removed. A change the old folder had not handed over (`unhandled`) stays one
+ * where the new folder shows it too, as a copy does. `handled` is the old baseline
+ * under the new paths.
+ */
+function switchedBaseline(handled: Snapshot, current: Snapshot, unhandled: SnapshotDiff, move: (file: string) => string): Snapshot {
+  const next = { ...current }
+  for (const file of unhandled.added.map(move)) delete next[file]
+  for (const file of unhandled.modified.map(move)) if (file in next) next[file] = handled[file]
+  for (const file of unhandled.removed.map(move)) if (!(file in next)) next[file] = handled[file]
+  return next
 }
 
 function safe(fn: () => void) {
@@ -337,7 +390,8 @@ export function createEmployeeManager(deps: ManagerDeps) {
       continuations: 0,
       lastText: '',
       signIns: [],
-      watchTold: []
+      watchTold: [],
+      leftOut: []
     }
   }
 
@@ -486,6 +540,32 @@ export function createEmployeeManager(deps: ManagerDeps) {
   const workspace = (cwd: string) => deps.prefs().workspaces.find((w) => resolve(w.path) === resolve(cwd))
   const untrusted = (cwd: string) => workspace(cwd)?.trust === 'untrusted'
 
+  /** additionalDirectories of a session in the folder's project: its extra folders that exist, and no key without any. */
+  function folderParams(cwd: string): { additionalDirectories?: string[] } {
+    const ws = workspace(cwd)
+    // kiro-cli takes a missing folder without a word, and refuses a relative one.
+    const folders = ws ? extraFolders(ws).filter((f) => isAbsolute(f) && isDirectory(f)) : []
+    return folders.length ? { additionalDirectories: folders } : {}
+  }
+
+  /**
+   * folderParams for the employee's side chat or work session. A folder left out
+   * gets a chat line, once for as long as the project has it.
+   */
+  function sessionFolders(rec: Rec) {
+    const params = folderParams(rec.e.cwd)
+    const ws = workspace(rec.e.cwd)
+    const extras = ws ? extraFolders(ws) : []
+    const told = rec.internal.leftOut.filter((f) => extras.includes(f))
+    for (const f of extras) {
+      if (params.additionalDirectories?.includes(f) || told.includes(f)) continue
+      told.push(f)
+      say(rec, 'left-out', f)
+    }
+    rec.internal.leftOut = told
+    return params
+  }
+
   function mcpServers(rec: Rec, role: Role, card?: TaskCard): McpServerSpec[] {
     const env: Record<string, string> = {
       SUPER_CLAUDE_EMPLOYEE_MCP: '1',
@@ -563,30 +643,42 @@ export function createEmployeeManager(deps: ManagerDeps) {
     // Stopped while the session was opening: the model was not asked. The next
     // reply opens it again, and finds out again whether it has its history.
     if (front.stopped) return closeFront(rec)
-    if (fresh) internal.introduced = false
+    if (fresh) {
+      internal.introduced = false
+      // A new or emptied session never knew another folder.
+      internal.movedFront = undefined
+    }
     const parts: string[] = []
     if (!internal.introduced) parts.push(frontIntro(internal.task, e.cwd, !!(e.card || e.proposal), fresh ? undefined : e.source?.title))
+    if (internal.movedFront !== undefined) parts.push(movedNote(internal.movedFront, e.cwd, !isDirectory(internal.movedFront)))
     if (internal.introduced || e.card || e.proposal) {
       today(rec)
       parts.push(statusBlock(e, internal.lastText))
     }
     if (texts.length) parts.push(userMessage(texts))
     front.prompted = true
+    const cwd = e.cwd
     const r = await client.request('session/prompt', { sessionId, prompt: [{ type: 'text', text: parts.join('\n\n') }] })
     internal.introduced = true
+    // The session knows this folder now; if the project moved meanwhile, the next prompt says so.
+    internal.movedFront = cwd === e.cwd ? undefined : cwd
     if (r?.stopReason === 'refusal' && alive(rec)) say(rec, 'error', 'refusal')
   }
 
   async function frontSession(rec: Rec) {
     const { e, front } = rec
     const trustNow = (): ConnectOptions['trust'] => (untrusted(e.cwd) ? 'untrusted' : 'trusted')
-    // A change of trust restarts the process, as chats do.
-    if (front.client && !front.client.exited && front.trust === trustNow()) return { client: front.client, sessionId: e.frontSessionId!, fresh: false }
+    // A change of trust or of the extra folders restarts the process, as chats do.
+    const current = front.client && !front.client.exited && front.trust === trustNow() && front.folders === JSON.stringify(folderParams(e.cwd))
+    if (current) return { client: front.client!, sessionId: e.frontSessionId!, fresh: false }
     closeFront(rec)
     // kiro-cli leases a session to one process: let the old one exit first.
     await front.closing
     if (!alive(rec)) throw new Error('closed')
     front.trust = trustNow()
+    const folders = sessionFolders(rec)
+    front.folders = JSON.stringify(folders)
+    const roots = [e.cwd, ...(folders.additionalDirectories ?? [])]
     const client: AgentClient = new AgentClient(
       deps.spawnAgent,
       { cwd: e.cwd, trust: front.trust },
@@ -595,9 +687,10 @@ export function createEmployeeManager(deps: ManagerDeps) {
           if (front.client === client && alive(rec)) frontUpdate(rec, sessionId, u)
         },
         // Everything is approved, except that in an untrusted workspace the chat
-        // only reads. Checked on each call: trust can change mid-reply. Nothing
-        // more is approved for a stopped reply.
-        permission: (params) => (front.stopped ? cancelled : choosePermission(params, untrusted(e.cwd) ? e.cwd : undefined)),
+        // only reads, in the folders its session has. Trust is checked on each
+        // call: it can change mid-reply. Nothing more is approved for a stopped
+        // reply.
+        permission: (params) => (front.stopped ? cancelled : choosePermission(params, untrusted(e.cwd) ? roots : undefined)),
         openUrl: (url, what) => openedUrl(rec, url, what),
         notification: (method, params) => {
           if (front.client === client && method === '_kiro/mcp/status') mcpStatus(rec, params?.servers)
@@ -608,7 +701,7 @@ export function createEmployeeManager(deps: ManagerDeps) {
     await client.initialize()
     const meta = sessionMeta(client, e.cwd, ['read-workspace', 'read-only-shell'], 'digital-employee-front', frontSteering(timing.minSeconds))
     front.replayed = 0
-    const session = await openSession(client, e.frontSessionId, { cwd: e.cwd, mcpServers: mcpServers(rec, 'front'), ...meta }, {
+    const session = await openSession(client, e.frontSessionId, { cwd: e.cwd, ...folders, mcpServers: mcpServers(rec, 'front'), ...meta }, {
       // Replayed history must not reach the chat again.
       loading: (on) => (front.loading = on),
       created: (id) => (e.frontSessionId = id)
@@ -754,7 +847,9 @@ export function createEmployeeManager(deps: ManagerDeps) {
         // Trust can be withdrawn while a run or a check script is going.
         const executing = (rec.run && !rec.run.cancelSent) || (rec.script && !rec.script.aborted)
         if (executing && untrusted(e.cwd)) return distrust(rec)
-        if (e.phase !== 'active' || !e.card || rec.run) return
+        // Before the phase check: a paused employee's folder comes back too.
+        folderBack(rec)
+        if (e.phase !== 'active' || !e.card || rec.run || holdForFolder(rec)) return
         if (e.card.mode === 'continuous' && !rec.checking && now() >= (e.nextCheckAt ?? 0)) {
           check(rec).catch((err) => console.warn('digital employee:', err))
         }
@@ -815,7 +910,8 @@ export function createEmployeeManager(deps: ManagerDeps) {
         internal.scriptFailures = 0
       }
     } catch (err) {
-      if (stale()) return
+      // With the folder gone (see holdForFolder) a script cannot even start.
+      if (stale() || !isDirectory(e.cwd)) return
       internal.scriptFailures++
       e.error = message(err)
       if (e.phase === 'active' && internal.scriptFailures >= timing.maxFailures) {
@@ -855,7 +951,43 @@ export function createEmployeeManager(deps: ManagerDeps) {
       if (internal.watchTold.includes(text)) continue
       internal.watchTold.push(text)
       say(rec, 'watch', text)
-      notify(rec, 'watch', text)
+      notify(rec, p.problem === 'no-folder' ? 'folder' : 'watch', text)
+    }
+  }
+
+  /**
+   * Holds an employee whose main folder is not there (renamed or moved before the
+   * setting changed, deleted, or on a disk that is not connected): its checks and
+   * runs could only fail. The user is told as for a watched path, and it carries
+   * on once the folder is back or the project has a new one.
+   */
+  function holdForFolder(rec: Rec): boolean {
+    if (isDirectory(rec.e.cwd)) return false
+    if (!notedGone(rec.e)) {
+      noteWatch(rec, [{ path: rec.e.cwd, problem: 'no-folder' }])
+      changed(rec)
+    }
+    return true
+  }
+
+  const notedGone = (e: Employee) => !!e.watchProblems?.some((p) => p.problem === 'no-folder')
+
+  /**
+   * The main folder is there again: the note of holdForFolder goes, and a round
+   * that ended while it was missing is applied to the files as they are now, so
+   * that what it wrote or moved away does not wake it again.
+   */
+  function folderBack(rec: Rec) {
+    const { e, unread } = rec
+    if ((!unread && !notedGone(e)) || !isDirectory(e.cwd)) return
+    rec.unread = undefined
+    if (unread && e.card?.trigger?.type === 'files') {
+      absorb(rec, rec.baseline, watchSnapshot(rec, e.card.trigger.paths), unread.run, unread.done)
+      saveBaseline(rec)
+    }
+    if (notedGone(e)) {
+      e.watchProblems = undefined
+      changed(rec)
     }
   }
 
@@ -876,7 +1008,7 @@ export function createEmployeeManager(deps: ManagerDeps) {
 
   function kick(rec: Rec) {
     const { e } = rec
-    if (!alive(rec) || e.phase !== 'active' || !e.card || rec.run || !due(rec, now())) return
+    if (!alive(rec) || e.phase !== 'active' || !e.card || rec.run || !isDirectory(e.cwd) || !due(rec, now())) return
     // There is one mouse and keyboard: one run at a time drives them.
     if (drivesComputer(e.card) && [...records.values()].some((r) => r.run?.computer)) {
       if (!e.waitingForComputer) {
@@ -896,6 +1028,8 @@ export function createEmployeeManager(deps: ManagerDeps) {
     e.waitingForComputer = undefined
     // Reports left by a run that was cut off; nothing else applies without a run.
     drain(rec, 'worker')
+    // A relayed instruction can start a run before the next tick sees the folder back.
+    folderBack(rec)
     const t = now()
     const waiting = e.inbox.filter((i) => !i.delivered)
     const continuation = internal.continueAt !== undefined && t >= internal.continueAt
@@ -949,6 +1083,7 @@ export function createEmployeeManager(deps: ManagerDeps) {
     const reason = withFiles(describeChanges(lines)).join('; ') || (waiting.length ? 'new instructions' : internal.interrupted === true ? 'resumed' : 'continuing the task')
     const run: Run = {
       card,
+      cwd: e.cwd,
       computer: drivesComputer(card),
       wake: { at: t, reason, outcome: 'running', credits: 0 },
       started: t,
@@ -996,10 +1131,12 @@ export function createEmployeeManager(deps: ManagerDeps) {
       if (!current()) return
       const rules = workerSteering(e.cwd, run.card)
       const meta = sessionMeta(client, e.cwd, ['allow-all'], 'digital-employee-worker', rules)
-      const session = await openSession(client, e.workerSessionId, { cwd: e.cwd, mcpServers: mcpServers(rec, 'worker', run.card), ...meta }, workerHooks(rec))
+      const session = await openSession(client, e.workerSessionId, { cwd: e.cwd, ...sessionFolders(rec), mcpServers: mcpServers(rec, 'worker', run.card), ...meta }, workerHooks(rec))
       if (!current()) return
       // An empty replay means the history is gone: brief the agent again.
       const lost = !session.fresh && !rec.worker.replayedPrompt
+      // A new or emptied session never knew another folder.
+      if (session.fresh || lost) internal.movedWorker = undefined
       const autopilot = session.result?.configOptions?.find((o: any) => o?.id === 'autopilot')
       if (autopilot?.currentValue === 'off') {
         await client.request('session/set_config_option', { sessionId: session.sessionId, configId: 'autopilot', value: 'on' })
@@ -1018,7 +1155,8 @@ export function createEmployeeManager(deps: ManagerDeps) {
         progress: e.progress,
         rules: unbriefed ? rules : undefined,
         // A new or emptied session does not hold the copied chat session.
-        inherited: unbriefed && !session.fresh && !lost ? e.source?.title : undefined
+        inherited: unbriefed && !session.fresh && !lost ? e.source?.title : undefined,
+        moved: internal.movedWorker === undefined ? undefined : { from: internal.movedWorker, to: e.cwd, gone: !isDirectory(internal.movedWorker) }
       })
       for (const i of waiting) {
         i.delivered = true
@@ -1215,6 +1353,13 @@ export function createEmployeeManager(deps: ManagerDeps) {
   function finishRun(rec: Rec, run: Run, stopReason: string, error?: unknown) {
     // Abandoned before the prompt, or shutting down (then the run stays recorded).
     if (!alive(rec) || rec.run !== run) return
+    // A run that fails with its folder gone (see holdForFolder) failed for that:
+    // it waits for the folder. One never asked for is taken back.
+    const gone = !isDirectory(rec.e.cwd)
+    if (error !== undefined && gone && !run.prompted) {
+      withdraw(rec, run)
+      return changed(rec)
+    }
     drain(rec, 'worker')
     const { e, internal } = rec
     const t = now()
@@ -1229,7 +1374,7 @@ export function createEmployeeManager(deps: ManagerDeps) {
     const failure = error !== undefined ? message(error) : stopReason === 'cancelled' ? 'The turn was cancelled' : undefined
     const declared = run.finish !== undefined || run.question !== undefined
     if (run.cancel === 'stop') run.wake.outcome = 'stopped'
-    else if (failure && !declared && run.cancel) pausedRun(rec, run)
+    else if (failure && !declared && (run.cancel || gone)) pausedRun(rec, run)
     else if (failure && !declared) failedRun(rec, run, failure)
     else succeeded(rec, run, stopReason)
     if (run.prompted) logWorker(rec, { sessionUpdate: 'sc_turn_end', stopReason, elapsedMs: run.wake.ms })
@@ -1318,6 +1463,8 @@ export function createEmployeeManager(deps: ManagerDeps) {
   function succeeded(rec: Rec, run: Run, stopReason: string) {
     const { e, internal } = rec
     internal.failures = 0
+    // The session knows the run's folder now; if the project moved since, the next prompt says so.
+    internal.movedWorker = run.cwd === e.cwd ? undefined : run.cwd
     // A run that ends while paused for errors keeps saying why.
     if (!(e.phase === 'paused' && e.pauseReason === 'errors')) e.error = undefined
     e.inbox = e.inbox.filter((i) => !run.sent.has(i.id) && !run.injected.has(i.id))
@@ -1332,7 +1479,12 @@ export function createEmployeeManager(deps: ManagerDeps) {
     // Changed files left for a later round, unless the worker dealt with them.
     let held = false
     if (e.card?.trigger?.type === 'files') {
-      const current = watchSnapshot(rec, e.card.trigger.paths)
+      // A folder that is gone (see holdForFolder) shows nothing: the round has
+      // handled what it was given, as that was when it started. What it wrote or
+      // moved away is applied once the folder can be read (see folderBack).
+      const gone = !isDirectory(e.cwd)
+      if (gone) rec.unread = { run, done: !cutOff }
+      const current = gone ? { ...rec.baseline, ...run.snapshot } : watchSnapshot(rec, e.card.trigger.paths)
       absorb(rec, rec.baseline, current, run, !cutOff)
       saveBaseline(rec)
       held = !cutOff && !isEmptyDiff(filterDiff(diffSnapshots(rec.baseline, current), (p) => !!run.held?.has(p)))
@@ -1411,11 +1563,14 @@ export function createEmployeeManager(deps: ManagerDeps) {
     }
     if (done) for (const p of run.changes?.removed ?? []) delete baseline[p]
     const edited = [...run.tools.values()].filter((t) => t.status !== 'failed').flatMap((t) => t.paths)
-    let real = cwd
-    safe(() => (real = realpathSync(cwd)))
+    // Tool calls name files in the run's folder, by its real path or not. The
+    // project may have moved since.
+    const move = relocator(run.card, run.cwd, cwd)
+    const real = realPath(run.cwd)
     for (let p of edited) {
-      p = resolve(cwd, p)
-      if (real !== cwd && p.startsWith(real + sep)) p = cwd + p.slice(real.length)
+      p = resolve(run.cwd, p)
+      if (real !== run.cwd && p.startsWith(real + sep)) p = run.cwd + p.slice(real.length)
+      p = move(p)
       // While the round is not done, an edited file it was given, or is still
       // to be given, is still to do.
       if (!done && (given.includes(p) || run.held?.has(p))) continue
@@ -1551,6 +1706,78 @@ export function createEmployeeManager(deps: ManagerDeps) {
     changed(rec)
   }
 
+  // ---- A project that moves ------------------------------------------------------------
+
+  /**
+   * The project whose main folder was `from` now has `to`: its employees move
+   * with it. Call it in the same synchronous turn as the prefs change, so that no
+   * scheduler tick sees the two apart.
+   */
+  function relocate(from: string, to: string) {
+    if (resolve(from) === resolve(to)) return
+    for (const rec of records.values()) if (resolve(rec.e.cwd) === resolve(from)) safe(() => moveEmployee(rec, to))
+  }
+
+  function moveEmployee(rec: Rec, to: string) {
+    const { e, internal, front, run } = rec
+    const from = e.cwd
+    // A check, and the side chat's process, are tied to the old folder.
+    rec.checking?.abort()
+    cancelReply(rec)
+    closeFront(rec)
+    // A round that ended while the folder was gone counts, if it is back.
+    folderBack(rec)
+    // With the old folder still there, the project now uses another one: nothing
+    // was renamed. What the old one has not handed over is read before e.cwd moves.
+    const paths = e.card?.trigger?.type === 'files' ? e.card.trigger.paths : undefined
+    const unhandled = paths && isDirectory(from) ? diffSnapshots(rec.baseline, watchSnapshot(rec, paths)) : undefined
+    // Each session that knows the old folder is told in its next prompt. Moved
+    // back before that, there is nothing to tell.
+    const unsaid = (known: string | undefined, knows: boolean) => {
+      const folder = known ?? (knows ? from : undefined)
+      return folder === to ? undefined : folder
+    }
+    internal.movedFront = unsaid(internal.movedFront, internal.introduced || front.prompted)
+    // A run under way was told its own folder.
+    internal.movedWorker = unsaid(run?.prompted ? run.cwd : internal.movedWorker, !!e.workerSessionId && internal.briefed === e.workerSessionId)
+    e.cwd = to
+    if (paths) {
+      // Watched files keep their last handled state under their new paths, so a
+      // rename of the folder is no change to them.
+      const move = relocator(e.card, from, to)
+      rec.baseline = rekey(rec.baseline, move)
+      if (unhandled) rec.baseline = switchedBaseline(rec.baseline, watchSnapshot(rec, paths), unhandled, move)
+      // Absolute and ~ paths stay as written. Those into a folder that is gone are
+      // reported as missing, not as removed files.
+      else for (const file of Object.keys(rec.baseline)) if (file.startsWith(join(from, sep))) delete rec.baseline[file]
+      saveBaseline(rec)
+    }
+    e.watchProblems = undefined
+    internal.watchTold = []
+    // Files and scripts are looked at right away. An interval keeps its schedule,
+    // or the move would cost a round.
+    if (e.phase === 'active' && e.card?.trigger && e.card.trigger.type !== 'interval') e.nextCheckAt = now()
+    say(rec, 'moved', to)
+    // A check script that names the old folder still looks there.
+    const trigger = e.phase === 'active' || e.phase === 'paused' ? e.card?.trigger : undefined
+    if (trigger?.type === 'script' && mentionsFolder(trigger.script, from)) say(rec, 'old-path', from)
+    if (rec.unread) moveRun(rec.unread.run, relocator(rec.unread.run.card, from, to))
+    if (run && !run.prompted) {
+      // Nothing was asked yet: it starts over, in the new folder.
+      withdraw(rec, run)
+      internal.urgent = true
+    } else if (run) {
+      // Cut off, as for a revoked computer use, to carry on in the new folder. It
+      // may end before the cancel lands, so its paths move too.
+      moveRun(run, relocator(run.card, from, to))
+      if (run.cancel !== 'pause' && run.cancel !== 'stop') run.cancel = 'restart'
+      cancelNow(rec, run)
+      e.run!.state = run.cancel === 'pause' ? 'pausing' : 'working'
+    }
+    changed(rec)
+    kick(rec)
+  }
+
   // ---- Startup and shutdown ------------------------------------------------------------
 
   /** Picks up what the app quit in the middle of. */
@@ -1659,7 +1886,7 @@ export function createEmployeeManager(deps: ManagerDeps) {
       })
       w.loader = client
       await client.initialize()
-      await client.request('session/load', { sessionId: workerSessionId, cwd, mcpServers: [] }, (r) => {
+      await client.request('session/load', { sessionId: workerSessionId, cwd, ...folderParams(cwd), mcpServers: [] }, (r) => {
         if (r.ok && !rec.run && alive(rec)) w.log = updates.slice(-logCap)
       })
     } finally {
@@ -1700,7 +1927,7 @@ export function createEmployeeManager(deps: ManagerDeps) {
       deadline(timing.copyTimeoutMs)
       await Promise.race([client.initialize(), overdue])
       if (client.capabilities?.sessionCapabilities?.fork == null) throw new Error(NO_FORK)
-      const params = { sessionId, cwd, mcpServers: [], _meta: { kiro: { modeId: 'vibe', title } } }
+      const params = { sessionId, cwd, ...folderParams(cwd), mcpServers: [], _meta: { kiro: { modeId: 'vibe', title } } }
       while (copies.length < 2) {
         signal?.throwIfAborted()
         const r = await Promise.race([client.request('session/fork', params), overdue])
@@ -1795,6 +2022,8 @@ export function createEmployeeManager(deps: ManagerDeps) {
 
     // A revision keeps what is still waiting, so nothing that arrived before it
     // is lost. A first card, or new work after the task ended, starts fresh.
+    folderBack(rec)
+    rec.unread = undefined
     const revived = e.phase === 'done' || e.phase === 'stopped'
     const live = e.phase === 'active' || e.phase === 'paused'
     const oldPaths = live && e.card?.trigger?.type === 'files' ? e.card.trigger.paths : undefined
@@ -1906,5 +2135,5 @@ export function createEmployeeManager(deps: ManagerDeps) {
     safe(() => deps.emit({ type: 'removed', id }))
   }
 
-  return { init, shutdown, list, chat, transcript, create, send, confirm, pause, resume, stop, stopReply, remove }
+  return { init, shutdown, list, chat, transcript, create, send, confirm, pause, resume, stop, stopReply, remove, relocate }
 }

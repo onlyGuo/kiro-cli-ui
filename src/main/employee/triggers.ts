@@ -27,6 +27,14 @@ export function resolvePath(cwd: string, p: string): string {
   return resolve(cwd, expanded)
 }
 
+/** Whether a script spells out the folder: in full, or from the home folder. */
+export function mentionsFolder(script: string, folder: string, home = homedir()): boolean {
+  const rest = folder.startsWith(home + sep) ? folder.slice(home.length + 1) : undefined
+  const spellings = [folder, ...(rest === undefined ? [] : ['~', '$HOME', '${HOME}'].map((h) => `${h}/${rest}`))]
+  // Not the start of a longer name, such as folder-old.
+  return spellings.some((s) => new RegExp(`${s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}_.-])`, 'u').test(script))
+}
+
 /**
  * Files under the watched paths (files or directories). Symlinked directories
  * are not followed; a missing path contributes nothing. What cannot be seen

@@ -3,7 +3,7 @@
 // Run `npm run build` first.
 //   node scripts/e2e.mjs [screenshot-dir]
 
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { _electron as electron } from 'playwright-core'
@@ -50,13 +50,15 @@ await app.evaluate(({ Notification }) => {
 })
 const errors = []
 const watched = new WeakSet()
-/** Collects the errors of a window and accepts its confirm dialogs. */
+/** Confirm dialogs are accepted, except while a step refuses them. */
+let refuse = false
+/** Collects the errors of a window and answers its confirm dialogs. */
 const watch = (p) => {
   if (watched.has(p)) return p
   watched.add(p)
   p.on('pageerror', (e) => errors.push(e.message))
   p.on('console', (m) => m.type() === 'error' && errors.push(m.text()))
-  p.on('dialog', (d) => d.accept())
+  p.on('dialog', (d) => (refuse ? d.dismiss() : d.accept()))
   return p
 }
 app.on('window', watch)
@@ -656,6 +658,362 @@ await step('a one-time task pauses after its step, asks, finishes and notifies',
   for (const title of [`${name}需要你处理`, `${name}已完成`]) if (!notices.includes(title)) throw new Error(`notifications: ${notices.join(' | ')}`)
   const clicked = await openWindow(() => app.evaluate(() => globalThis.notices.at(-1).emit('click')))
   await clicked.locator('.emp-note', { hasText: '任务完成' }).waitFor()
+  await main.evaluate(() => window.kiro.prefs.set({ language: 'en' }))
+})
+
+// ---- Project folders --------------------------------------------------------
+
+// A second project, opened through the stubbed folder dialog, with a library next to it.
+const proj = join(base, 'folders-project')
+const moved = join(base, 'folders-project-moved')
+const lib = join(base, 'shared-lib')
+mkdirSync(join(proj, 'src'), { recursive: true })
+mkdirSync(join(lib, 'src'), { recursive: true })
+writeFileSync(join(proj, 'README.md'), '# Folders project\n')
+writeFileSync(join(lib, 'src', 'util.ts'), 'export const util = 1\n')
+await app.evaluate(({ ipcMain }) => {
+  globalThis.requests = []
+  ipcMain.on('acp:request', (_e, _conn, _token, method, params) => globalThis.requests.push({ method, params }))
+})
+/** The parameters of each ACP request of this method the app has sent since. */
+const sent = (method) => app.evaluate((_, m) => globalThis.requests.filter((r) => r.method === m).map((r) => r.params), method)
+const pickNext = (dir) =>
+  app.evaluate(({ dialog }, d) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [d] })
+  }, dir)
+const mockSessions = () => {
+  const dir = join(base, 'super-claude-mock', 'sessions')
+  return readdirSync(dir)
+    .filter((f) => f.endsWith('.json'))
+    .map((f) => ({ id: f.slice(0, -5), ...JSON.parse(readFileSync(join(dir, f), 'utf8')) }))
+}
+const projectHead = (name) => main.locator('.ws-head', { has: main.locator('.grow', { hasText: new RegExp(`^${name}$`) }) })
+const openSettings = async (name, item = 'Project settings…') => {
+  await projectHead(name).hover()
+  await projectHead(name).locator('.ws-actions button').last().click()
+  await main.locator('.popover .menu-item', { hasText: item }).click()
+  await main.locator('.modal .folder').first().waitFor()
+}
+const modal = main.locator('.modal')
+const folderRow = (path) => modal.locator('.folder', { hasText: path })
+const addFolder = async (dir) => {
+  await pickNext(dir)
+  await modal.getByRole('button', { name: 'Add folder…' }).click()
+}
+const changeMain = async (dir) => {
+  await pickNext(dir)
+  await modal.getByRole('button', { name: 'Change…' }).click()
+}
+/** Picks a main folder that the dialog takes. */
+const moveTo = async (dir) => {
+  await changeMain(dir)
+  await modal.locator('.folder').first().getByText(dir, { exact: true }).waitFor()
+}
+const save = async () => {
+  await modal.getByRole('button', { name: 'Save' }).click()
+  await modal.waitFor({ state: 'detached' })
+}
+const newChatHere = () => main.locator('.sidebar .nav-item', { hasText: 'New chat' }).click()
+/** Waits until the app has sent one more request of this method, and returns it. */
+const next = async (method, act) => {
+  const before = (await sent(method)).length
+  await act()
+  await until(method, async () => (await sent(method)).length > before)
+  return (await sent(method)).at(-1)
+}
+const expectFolders = (params, cwd, extra) => {
+  if (params.cwd !== cwd || JSON.stringify(params.additionalDirectories) !== JSON.stringify(extra)) throw new Error(`sent ${JSON.stringify(params)}`)
+}
+let folderChat
+
+await step('a second project with one folder sends no additional directories', async () => {
+  // The language was switched back without telling this window.
+  await main.reload()
+  await pickNext(proj)
+  const created = await next('session/new', () => main.locator('.sidebar .nav-item', { hasText: 'Open folder…' }).click())
+  expectFolders(created, proj, undefined)
+  if ('additionalDirectories' in created) throw new Error('additionalDirectories without extra folders')
+  await main.locator('.header-sub', { hasText: proj }).waitFor()
+  await main.getByText('connected').waitFor()
+})
+
+await step('add a folder in project settings', async () => {
+  await openSettings('folders-project')
+  // Another project's main folder cannot be chosen.
+  await changeMain(ws)
+  await main.locator('.toast', { hasText: 'The project demo-project already uses that folder.' }).waitFor()
+  await addFolder(lib)
+  await folderRow(lib).waitFor()
+  // Neither a repeat nor the main folder is added.
+  await addFolder(lib)
+  await addFolder(proj)
+  await main.waitForTimeout(300)
+  const rows = await modal.locator('.folder').allTextContents()
+  if (rows.length !== 2 || !rows[0].includes(proj) || !rows[1].includes(lib)) throw new Error(`folders: ${rows}`)
+  await shot('folders-01-settings', main)
+  // The agent restarts and the open chat is loaded again with both folders.
+  const starts = (await sent('initialize')).length
+  expectFolders(await next('session/load', save), proj, [lib])
+  if ((await sent('initialize')).length !== starts + 1) throw new Error('the agent did not restart')
+  await main.locator('.header-sub .pill', { hasText: '+1' }).waitFor()
+  await main.locator(`.ws-head .grow[title*="+ ${lib}"]`).waitFor()
+})
+
+await step('a chat works in both folders and can mention their files', async () => {
+  expectFolders(await next('session/new', newChatHere), proj, [lib])
+  await until('a session in both folders', () => mockSessions().some((s) => s.cwd === proj && s.additionalDirectories?.join() === lib))
+  await main.getByText('connected').waitFor()
+  await main.locator('textarea').fill('Check @util')
+  const option = main.locator('.popover .menu-item', { hasText: '[shared-lib]/src/util.ts' })
+  await option.waitFor()
+  await shot('folders-02-mention', main)
+  await option.click()
+  const file = join(lib, 'src', 'util.ts')
+  await main.locator(`.attachment[title="${file}"]`, { hasText: '[shared-lib]/src/util.ts' }).waitFor()
+  // The caret moves on the next frame; until then Enter would pick again.
+  await option.waitFor({ state: 'detached' })
+  const { prompt } = await next('session/prompt', () => main.locator('textarea').press('Enter'))
+  if (!prompt.some((b) => b.type === 'resource_link' && b.uri === `file://${file}`)) throw new Error(JSON.stringify(prompt))
+  await main.locator('.perm button', { hasText: 'Allow' }).first().click()
+  await main.getByText('Done. I updated').waitFor({ timeout: 10000 })
+  folderChat = mockSessions().find((s) => s.title === 'Check @[shared-lib]/src/util.ts').id
+  const fork = await next('session/fork', async () => {
+    await main.getByTitle('More', { exact: true }).click()
+    await main.locator('.popover .menu-item', { hasText: 'Fork session' }).click()
+  })
+  expectFolders(fork, proj, [lib])
+  await main.locator('.toast', { hasText: 'Forked into a new session' }).waitFor()
+})
+
+await step('pinning does not restart, and a missing extra folder is left out', async () => {
+  const starts = (await sent('initialize')).length
+  await openSettings('folders-project')
+  await modal.locator('.field', { hasText: 'Pin to top' }).locator('.switch').click()
+  await save()
+  await main.waitForTimeout(500)
+  if ((await sent('initialize')).length !== starts) throw new Error('pinning restarted the agent')
+  const gone = join(base, 'old-docs')
+  mkdirSync(gone)
+  await openSettings('folders-project')
+  await addFolder(gone)
+  await folderRow(gone).waitFor()
+  await next('session/load', save)
+  rmSync(gone, { recursive: true })
+  expectFolders(await next('session/new', newChatHere), proj, [lib])
+  await main.locator('.toast', { hasText: `Folder not found, left out of this session: ${gone}` }).waitFor()
+  await openSettings('folders-project')
+  await folderRow(gone).getByText('Not found').waitFor()
+  await folderRow(gone).getByTitle('Remove').click()
+  await next('session/load', save)
+})
+
+// The employee hired here moves with the project in the steps below.
+let projEmployee
+const employee = () => records().find((e) => e.id === projEmployee)
+
+await step('a digital employee in the project works in both folders', async () => {
+  mkdirSync(join(proj, 'inbox'))
+  await main.locator('.sidebar .nav-item', { hasText: 'Digital employees' }).click()
+  await main.getByRole('button', { name: 'New digital employee' }).click()
+  await main.locator('#emp-workspace').selectOption(proj)
+  await main.locator('#emp-task').fill('continuous, every 1 seconds: keep an eye on the inbox')
+  await main.locator('.modal').getByRole('button', { name: 'Create' }).click()
+  await main.locator('.task-card.pending').getByRole('button', { name: 'Start', exact: true }).click()
+  projEmployee = records()[0].id
+  await until('its first round', () => employee().wakes[0]?.outcome === 'ok')
+  const { frontSessionId, workerSessionId } = employee()
+  for (const id of [frontSessionId, workerSessionId]) {
+    const session = mockSessions().find((s) => s.id === id)
+    if (session?.cwd !== proj || session.additionalDirectories?.join() !== lib) throw new Error(JSON.stringify(session))
+  }
+})
+
+await step('a missing main folder is named, with where to fix it', async () => {
+  await main.locator(`.sess[title="${folderChat}"]`).click()
+  await main.locator('.msg-agent', { hasText: 'Done. I updated' }).waitFor()
+  renameSync(proj, moved)
+  await main.getByTitle('More', { exact: true }).click()
+  await main.locator('.popover .menu-item', { hasText: 'Restart agent' }).click()
+  const why = `The folder ${proj} does not exist. Choose its new location in Project settings.`
+  await main.locator('.toast', { hasText: why }).waitFor()
+  await newChatHere()
+  const notice = main.locator('.empty .notice.error', { hasText: why })
+  await notice.waitFor()
+  await main.waitForTimeout(500)
+  if (/ENOENT|exited/.test(await notice.textContent())) throw new Error(await notice.textContent())
+  await shot('folders-03-missing-main', main)
+  // Its digital employee waits for the folder instead of running and failing.
+  await until('the employee to wait', () => employee().watchProblems?.[0].problem === 'no-folder')
+  if (employee().phase !== 'active' || employee().wakes.length !== 1 || employee().error) throw new Error(JSON.stringify(employee()))
+})
+
+await step('the main folder moves, and its sessions stay', async () => {
+  await openSettings('folders-project')
+  await folderRow(proj).getByText('Not found').waitFor()
+  // Cancel discards.
+  await moveTo(moved)
+  await modal.getByRole('button', { name: 'Cancel' }).click()
+  await modal.waitFor({ state: 'detached' })
+  if (!(await main.evaluate(() => window.kiro.prefs.get())).workspaces.some((w) => w.path === proj)) throw new Error('Cancel saved the move')
+  await openSettings('folders-project')
+  await moveTo(moved)
+  // The default name follows the folder, and the dialog says what happens to the sessions.
+  if ((await modal.locator('input').inputValue()) !== 'folders-project-moved') throw new Error('the name did not follow')
+  await modal.getByText('Sessions from the old folder stay in this project').waitFor()
+  await modal.getByText('Digital employees moving to the new folder with it: 1').waitFor()
+  await folderRow(moved).getByText('Not found').waitFor({ state: 'detached' })
+  await shot('folders-04-move', main)
+  await save()
+  await main.locator('.header-sub', { hasText: moved }).waitFor()
+  const old = main.locator(`.sess[title="${folderChat}"]`)
+  await old.waitFor()
+  expectFolders(await next('session/load', () => old.click()), moved, [lib])
+  await main.locator('.msg-agent', { hasText: 'Done. I updated' }).waitFor()
+  await main.getByText('connected').waitFor()
+  if (await main.locator('.transcript .notice.error').count()) throw new Error('errors after the move')
+  const { workspaces } = await main.evaluate(() => window.kiro.prefs.get())
+  const paths = workspaces.map((w) => w.path)
+  const mine = workspaces.find((w) => w.path === moved)
+  if (paths.includes(proj) || mine?.previousPaths?.join() !== proj || (await projectHead('folders-project').count())) throw new Error(JSON.stringify(workspaces))
+  await shot('folders-05-moved', main)
+  expectFolders(await next('session/new', newChatHere), moved, [lib])
+  await until('a chat in the new folder', () => mockSessions().some((s) => s.cwd === moved))
+})
+
+await step('its digital employee moved with it', async () => {
+  await main.locator('.sidebar .nav-item', { hasText: 'Digital employees' }).click()
+  await main.locator('.emp-item', { hasText: 'keep an eye on the inbox' }).click()
+  await main.locator(`.emp-cwd[title="${moved}"]`).waitFor()
+  await main.locator('.emp-line', { hasText: `Project folder changed to ${moved}` }).waitFor()
+  // The renamed folder alone wakes nothing; a new file in it does.
+  await main.waitForTimeout(2500)
+  if (employee().wakes.length !== 1 || employee().watchProblems) throw new Error(JSON.stringify(employee()))
+  await shot('folders-05a-employee-moved', main)
+  writeFileSync(join(moved, 'inbox', 'new.txt'), 'data\n')
+  await until('a round in the new folder', () => employee().wakes.some((w) => w.reason.includes('added inbox/new.txt') && w.outcome === 'ok'))
+  const worker = mockSessions().find((s) => s.id === employee().workerSessionId)
+  if (!worker.history.some((h) => h.text.includes(`changed from ${proj} to ${moved}`))) throw new Error('the worker was not told')
+})
+
+await step('moving during a reply asks, and drops it cleanly', async () => {
+  const asked = []
+  main.on('dialog', (d) => asked.push(d.message()))
+  await main.locator(`.sess[title="${folderChat}"]`).click()
+  await main.locator('.msg-agent', { hasText: 'Done. I updated' }).waitFor()
+  await main.locator('textarea').fill('Once more')
+  await main.keyboard.press('Enter')
+  await main.locator('.perm').waitFor({ timeout: 10000 })
+  renameSync(moved, proj)
+  await openSettings('folders-project-moved')
+  await moveTo(proj)
+  // The open chat is loaded again in the folder it moved back to.
+  expectFolders(await next('session/load', save), proj, [lib])
+  await main.locator('.header-sub', { hasText: proj }).waitFor()
+  await main.locator('.msg-agent', { hasText: 'Done. I updated' }).waitFor()
+  await main.getByText('connected').waitFor()
+  await main.waitForTimeout(1000)
+  if (!asked.some((m) => m.includes('A reply is still being written'))) throw new Error(`asked: ${asked}`)
+  if ((await main.locator('.transcript .notice.error').count()) || (await main.locator('.perm').count())) throw new Error('the stopped reply left traces')
+  await projectHead('folders-project').waitFor()
+})
+
+await step('an untrusted project’s folder joins a trusted one only after a yes', async () => {
+  const vendor = join(base, 'vendor')
+  mkdirSync(vendor)
+  await main.evaluate(async (dir) => {
+    const { workspaces } = await window.kiro.prefs.get()
+    await window.kiro.prefs.set({ workspaces: [...workspaces, { path: dir, name: 'vendor', trust: 'untrusted', lastOpened: 0 }] })
+  }, vendor)
+  await main.reload()
+  await openSettings('folders-project')
+  await addFolder(vendor)
+  const asked = []
+  const record = (d) => asked.push(d.message())
+  main.on('dialog', record)
+  refuse = true
+  await modal.getByRole('button', { name: 'Save' }).click()
+  await until('the question', () => asked.length)
+  await main.waitForTimeout(300)
+  refuse = false
+  main.off('dialog', record)
+  if (!asked[0].startsWith('These folders are marked untrusted') || !asked[0].includes(vendor)) throw new Error(`asked: ${asked}`)
+  if (!(await modal.count())) throw new Error('the dialog closed')
+  await modal.getByRole('button', { name: 'Cancel' }).click()
+  await main.evaluate(async (dir) => {
+    const { workspaces } = await window.kiro.prefs.get()
+    await window.kiro.prefs.set({ workspaces: workspaces.filter((w) => w.path !== dir) })
+  }, vendor)
+  const mine = (await main.evaluate(() => window.kiro.prefs.get())).workspaces.find((w) => w.path === proj)
+  if (mine.extraFolders.join() !== lib) throw new Error(`saved ${mine.extraFolders}`)
+  await main.reload()
+})
+
+await step('adding a folder during a reply asks, and drops queued messages with it', async () => {
+  const more = join(base, 'more-notes')
+  mkdirSync(more)
+  await main.locator(`.sess[title="${folderChat}"]`).click()
+  await main.locator('.msg-agent', { hasText: 'Done. I updated' }).first().waitFor()
+  await main.getByText('connected').waitFor()
+  await main.locator('textarea').fill('And again')
+  await main.keyboard.press('Enter')
+  await main.locator('.perm').waitFor({ timeout: 10000 })
+  // A message with a file waits for the turn to end.
+  await main.locator('textarea').fill('Look at @util')
+  const option = main.locator('.popover .menu-item', { hasText: '[shared-lib]/src/util.ts' })
+  await option.click()
+  await option.waitFor({ state: 'detached' })
+  await main.locator('textarea').press('Enter')
+  await main.locator('.queue-item').waitFor()
+  await openSettings('folders-project')
+  await addFolder(more)
+  const starts = (await sent('initialize')).length
+  const prompts = (await sent('session/prompt')).length
+  const asked = []
+  const record = (d) => asked.push(d.message())
+  main.on('dialog', record)
+  refuse = true
+  await modal.getByRole('button', { name: 'Save' }).click()
+  await until('the question', () => asked.length)
+  await main.waitForTimeout(500)
+  refuse = false
+  main.off('dialog', record)
+  if (!asked[0].includes('This change restarts the agent')) throw new Error(`asked: ${asked}`)
+  // Refused: nothing is saved or restarted, and the reply goes on.
+  if (!(await modal.count()) || (await sent('initialize')).length !== starts) throw new Error('refusing did not keep things')
+  if ((await main.locator('.perm').count()) !== 1 || (await main.locator('.queue-item').count()) !== 1) throw new Error('refusing stopped the reply')
+  expectFolders(await next('session/load', save), proj, [lib, more])
+  await main.locator('.msg-agent', { hasText: 'Done. I updated' }).first().waitFor()
+  await main.getByText('connected').waitFor()
+  await main.waitForTimeout(1000)
+  const left = await Promise.all(['.transcript .notice.error', '.perm', '.queue-item'].map((x) => main.locator(x).count()))
+  if (left.some(Boolean) || (await sent('session/prompt')).length !== prompts) throw new Error(`left after the restart: ${left}`)
+})
+
+await step('project folders in Chinese, also in a small window', async () => {
+  await main.evaluate(() => window.kiro.prefs.set({ language: 'zh' }))
+  await main.reload()
+  await openSettings('folders-project', '项目设置…')
+  await modal.getByText('主文件夹', { exact: true }).waitFor()
+  await shot('folders-06-settings-zh', main)
+  await main.setViewportSize({ width: 880, height: 560 })
+  await main.waitForTimeout(300)
+  const [wide, scrolls] = await main.evaluate(() => {
+    const body = document.querySelector('.modal-body')
+    return [body.scrollWidth > body.clientWidth, body.scrollHeight > body.clientHeight]
+  })
+  if (wide || !scrolls) throw new Error(`the dialog ${wide ? 'is too wide' : 'does not scroll'}`)
+  await shot('folders-07-settings-zh-small', main)
+  await modal.getByRole('button', { name: '取消' }).click()
+  await main.setViewportSize({ width: 1320, height: 860 })
+  // The digital employee moved back with it; its chat says so.
+  await main.locator('.sidebar .nav-item', { hasText: '数字员工' }).click()
+  await main.locator('.emp-item', { hasText: 'keep an eye on the inbox' }).click()
+  await main.locator(`.emp-cwd[title="${proj}"]`).waitFor()
+  await main.locator('.emp-line').getByText(`项目文件夹已改为 ${proj}`, { exact: true }).waitFor()
+  await shot('folders-08-employee-zh', main)
+  // The steps after the relaunch go by the employees made before this one.
+  await main.getByTitle('删除', { exact: true }).click()
+  await until('the employee to go', () => !employee())
   await main.evaluate(() => window.kiro.prefs.set({ language: 'en' }))
 })
 

@@ -294,7 +294,8 @@ export function engineText(text: string, t: TFn): string {
 const WATCH_PROBLEMS: Record<WatchProblem['problem'], string> = {
   missing: tk('{path} does not exist, so nothing there is watched for now.'),
   unreadable: tk('{path} cannot be read, so changes there are not seen.'),
-  'too-large': tk('{path} has too many files: changes past 20000 are not seen.')
+  'too-large': tk('{path} has too many files: changes past 20000 are not seen.'),
+  'no-folder': tk('The project folder {path} does not exist, so the task waits. If it was renamed or moved, choose its new location in Project settings.')
 }
 
 export function watchText(p: WatchProblem, t: TFn): string {

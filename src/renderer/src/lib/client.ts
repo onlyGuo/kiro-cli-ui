@@ -2,6 +2,7 @@
 // and Kiro extension routing. All protocol state lands in the zustand store.
 
 import type { AcpEvent, ApprovalPreset, McpServerSpec, RpcError, WorkspacePref } from '../../../shared/ipc'
+import { extraFolders, patchWorkspace, sessionPaths, untrustedJoining, type WorkspacePatch } from '../../../shared/workspace'
 import { api, basename, cli } from './api'
 import { employeeOfSession, openEmployee } from './employees'
 import { markSeen } from './smooth'
@@ -100,8 +101,30 @@ function kiroSessionMeta(connId: string, extra: Record<string, unknown> = {}) {
   return Object.keys(kiro).length ? { _meta: { kiro } } : {}
 }
 
+/**
+ * The project's extra folders as the additionalDirectories of session/new, load
+ * and fork; no key without any. kiro-cli 3.14.0 honours it without advertising
+ * it in sessionCapabilities, so it is not gated on them.
+ */
+async function sessionFolders(cwd: string): Promise<{ additionalDirectories?: string[] }> {
+  const ws = get().prefs?.workspaces.find((w) => w.path === cwd)
+  const folders = ws ? extraFolders(ws) : []
+  if (!folders.length) return {}
+  // kiro-cli takes a folder that does not exist without a word.
+  const missing = await api.fs.missingFolders(folders)
+  if (missing.length) toast(t('Folder not found, left out of this session: {folders}', { folders: missing.join(', ') }), 'warning')
+  const found = folders.filter((f) => !missing.includes(f))
+  return found.length ? { additionalDirectories: found } : {}
+}
+
 // ---------------------------------------------------------------------------
 // Connections
+
+/** kiro-cli cannot start in a folder that is gone, and its own error does not say so. */
+async function startError(cwd: string, e: Error): Promise<Error> {
+  if (!(await api.fs.missingFolders([cwd])).length) return e
+  return new Error(t('The folder {path} does not exist. Choose its new location in Project settings.', { path: cwd }))
+}
 
 export async function connect(cwd: string, force = false): Promise<string> {
   const st = get()
@@ -109,7 +132,11 @@ export async function connect(cwd: string, force = false): Promise<string> {
   if (existing && !force) {
     const c = st.conns[existing]
     if (c && (c.status === 'ready' || c.status === 'connecting')) {
-      await waitReady(existing)
+      try {
+        await waitReady(existing)
+      } catch (e: any) {
+        throw await startError(cwd, e)
+      }
       return existing
     }
   }
@@ -134,8 +161,10 @@ export async function connect(cwd: string, force = false): Promise<string> {
     const extMethods: string[] = init?.agentCapabilities?._meta?.kiro?.extensionMethods || []
     patchConn(id, { status: 'ready', init, extMethods })
   } catch (e: any) {
-    patchConn(id, { status: isAuthError(e) ? 'auth' : 'error', error: e.message })
-    throw e
+    const error = await startError(cwd, e)
+    // A missing folder replaces kiro-cli's messages: they are only about the failed start.
+    patchConn(id, { status: isAuthError(error) ? 'auth' : 'error', error: error.message, ...(error !== e ? { stderr: '' } : {}) })
+    throw error
   }
   return id
 }
@@ -156,11 +185,15 @@ function waitReady(connId: string): Promise<void> {
 export async function reconnect(cwd: string) {
   const old = get().connByCwd[cwd]
   if (old) await api.acp.disconnect(old)
-  const id = await connect(cwd, true)
+  try {
+    await connect(cwd, true)
+  } catch (e: any) {
+    if (!isAuthError(e)) toast(t('Could not start kiro-cli acp: {error}', { error: e.message }), 'error')
+    return
+  }
   const active = get().activeSessionId
   const s = active ? get().sessions[active] : null
   if (s && s.cwd === cwd) await loadSession(cwd, s.id, true)
-  return id
 }
 
 export async function authenticate(connId: string, method: any) {
@@ -202,7 +235,7 @@ export async function newChat(cwd: string, firstPrompt?: ContentBlock[]): Promis
   }
   let r: any
   try {
-    r = await request(connId, 'session/new', { cwd, mcpServers: await sessionMcp(), ...kiroSessionMeta(connId) })
+    r = await request(connId, 'session/new', { cwd, mcpServers: await sessionMcp(), ...(await sessionFolders(cwd)), ...kiroSessionMeta(connId) })
   } catch (e: any) {
     if (isAuthError(e)) patchConn(connId, { status: 'auth', error: e.message })
     else toast(t('Could not create a session: {error}', { error: e.message }), 'error')
@@ -260,17 +293,21 @@ export async function loadSession(cwd: string, sessionId: string, force = false)
     return
   }
   const summary = get().lists[cwd]?.items.find((x) => x.sessionId === sessionId)
-  const s = newSession(sessionId, connId, cwd, { loading: true, title: summary?.title })
+  const s = newSession(sessionId, connId, cwd, { loading: true, title: summary?.title ?? existing?.title })
   replay.set(sessionId, [])
   set((st) => ({ sessions: { ...st.sessions, [sessionId]: s }, activeSessionId: sessionId, activeCwd: cwd, view: 'chat' }))
+  // False once the session is gone or loaded again (its project moved, or its agent restarted).
+  const current = () => get().sessions[sessionId]?.connId === connId
   try {
-    const r = await request(connId, 'session/load', { sessionId, cwd, mcpServers: await sessionMcp(), ...kiroSessionMeta(connId) })
+    const r = await request(connId, 'session/load', { sessionId, cwd, mcpServers: await sessionMcp(), ...(await sessionFolders(cwd)), ...kiroSessionMeta(connId) })
+    if (!current()) return
     finishLoad(sessionId, (x) => ({
       ...x,
       modes: r?.modes ?? x.modes,
       configOptions: r?.configOptions ?? x.configOptions
     }))
   } catch (e: any) {
+    if (!current()) return
     finishLoad(sessionId, (x) => addNotice(x, 'error', t('Could not load session: {error}', { error: e.message })))
   }
 }
@@ -279,16 +316,29 @@ export async function refreshList(cwd: string) {
   set((st) => ({ lists: { ...st.lists, [cwd]: { items: st.lists[cwd]?.items || [], loading: true } } }))
   try {
     const connId = await connect(cwd)
-    const items: SessionSummary[] = []
-    let cursor: string | undefined
-    for (let page = 0; page < 10; page++) {
-      const r = await request(connId, 'session/list', cursor ? { cwd, cursor } : { cwd })
-      for (const x of r?.sessions || []) if (!x.cwd || x.cwd === cwd) items.push(x)
-      cursor = r?.nextCursor || undefined
-      if (!cursor) break
+    const prefs = get().prefs
+    const ws = prefs?.workspaces.find((w) => w.path === cwd)
+    // Sessions made in an earlier main folder are listed under that folder.
+    const paths = ws ? sessionPaths(ws, prefs!.workspaces) : [cwd]
+    const found = new Map<string, SessionSummary>()
+    let more = false
+    for (const path of paths) {
+      let cursor: string | undefined
+      for (let page = 0; page < 10; page++) {
+        const r = await request(connId, 'session/list', cursor ? { cwd: path, cursor } : { cwd: path })
+        for (const x of r?.sessions || []) if (!x.cwd || paths.includes(x.cwd)) found.set(x.sessionId, x)
+        cursor = r?.nextCursor || undefined
+        if (!cursor) break
+      }
+      more ||= !!cursor
     }
-    items.sort((a, b) => Date.parse(b.updatedAt || '0') - Date.parse(a.updatedAt || '0'))
-    set((st) => ({ lists: { ...st.lists, [cwd]: { items, loading: false, more: !!cursor } } }))
+    const items = [...found.values()].sort((a, b) => Date.parse(b.updatedAt || '0') - Date.parse(a.updatedAt || '0'))
+    set((st) => {
+      const lists = { ...st.lists, [cwd]: { items, loading: false, more } }
+      // Moved or removed meanwhile: nothing may still be listed under the old folder.
+      if (ws && !st.prefs?.workspaces.some((w) => w.path === cwd)) delete lists[cwd]
+      return { lists }
+    })
   } catch (e: any) {
     set((st) => ({ lists: { ...st.lists, [cwd]: { items: st.lists[cwd]?.items || [], loading: false, error: e.message } } }))
   }
@@ -361,6 +411,7 @@ export async function forkSession(sessionId: string, cursorId?: string) {
       cwd: s.cwd,
       mcpServers: await sessionMcp(),
       ...(cursorId ? { cursorId } : {}),
+      ...(await sessionFolders(s.cwd)),
       ...kiroSessionMeta(s.connId)
     })
     addToList(s.cwd, { sessionId: r.sessionId, cwd: s.cwd, title: s.title ? `${s.title} (fork)` : null })
@@ -448,9 +499,13 @@ export async function sendPrompt(sessionId: string, blocks: ContentBlock[]) {
   if (s.running) return steer(sessionId, blocks)
   const started = Date.now()
   let stopReason: string | undefined
+  // False once the session is gone or loaded again (its project moved, or its
+  // agent restarted): what this turn returns then has nowhere to go.
+  const current = () => get().sessions[sessionId]?.connId === s.connId
   patchSession(sessionId, (x) => ({ ...addUser(x, blocks), running: true, turnStartedAt: started, suggestions: [], lastTurn: undefined }))
   try {
     const r = await request(s.connId, 'session/prompt', { sessionId, prompt: blocks })
+    if (!current()) return
     stopReason = r?.stopReason
     patchSession(sessionId, (x) => {
       let n = addTurnEnd({ ...x, running: false }, r?.stopReason, Date.now() - started)
@@ -460,6 +515,7 @@ export async function sendPrompt(sessionId: string, blocks: ContentBlock[]) {
       return n
     })
   } catch (e: any) {
+    if (!current()) return
     stopReason = 'error'
     patchSession(sessionId, (x) => addNotice({ ...x, running: false }, 'error', e.message, e.error?.data ? JSON.stringify(e.error.data, null, 2) : undefined))
     if (isAuthError(e)) patchConn(s.connId, { status: 'auth', error: e.message })
@@ -585,17 +641,83 @@ export async function setTrust(path: string, trust: 'trusted' | 'untrusted') {
   await updateWorkspace(path, { trust })
 }
 
-/** Saves workspace settings. A trust change restarts the agent process. */
-export async function updateWorkspace(path: string, patch: Partial<Omit<WorkspacePref, 'path'>>) {
+/** A chat of the project has a reply under way or messages waiting, which restarting its agent loses. */
+const busy = (cwd: string) => Object.values(get().sessions).some((s) => s.cwd === cwd && (s.running || s.queue.length))
+
+/**
+ * Asks before a change that loads the settings of a folder the user marked
+ * untrusted, as a folder of a trusted project. True to go on.
+ */
+function confirmUntrusted(before: WorkspacePref, next: WorkspacePref): boolean {
+  const folders = untrustedJoining(get().prefs!.workspaces, before, next)
+  return (
+    !folders.length ||
+    confirm(
+      t('These folders are marked untrusted, or are inside one that is: {folders}. In a trusted project, their .kiro settings (hooks, agents, MCP servers, steering) load too. Continue?', {
+        folders: folders.join(', ')
+      })
+    )
+  )
+}
+
+/**
+ * Saves workspace settings. A trust or extra folder change restarts the agent
+ * process. Asks first when that would stop a reply, or trust a folder marked
+ * untrusted; `accepted` runs once the change goes ahead.
+ */
+export async function updateWorkspace(path: string, patch: WorkspacePatch, accepted?: () => void) {
   const prefs = get().prefs!
   const before = prefs.workspaces.find((w) => w.path === path)
-  if (!before) return
-  const next: WorkspacePref = { ...before, ...patch }
-  if (patch.name !== undefined) next.name = patch.name.trim() || basename(path)
-  // Drop cleared overrides so the file stays tidy and "follow global" is explicit.
-  for (const k of ['approvalPreset', 'sandbox', 'pinned'] as const) if (next[k] === undefined || next[k] === false) delete next[k]
+  if (!before) return accepted?.()
+  const next = patchWorkspace(before, patch)
+  const restart = next.trust !== before.trust || extraFolders(next).join('\n') !== extraFolders(before).join('\n')
+  if (!confirmUntrusted(before, next)) return
+  if (restart && get().connByCwd[path] && busy(path)) {
+    if (!confirm(t('A reply is still being written in this project. This change restarts the agent, which stops it and drops queued messages. Continue?'))) return
+    // Waiting messages would go to the process being replaced.
+    set((st) => ({ sessions: Object.fromEntries(Object.entries(st.sessions).map(([id, s]) => [id, s.cwd === path ? { ...s, queue: [] } : s])) }))
+  }
+  accepted?.()
   set({ prefs: await api.prefs.set({ workspaces: prefs.workspaces.map((w) => (w.path === path ? next : w)) }) })
-  if (next.trust !== before.trust && get().connByCwd[path]) await reconnect(path)
+  if (restart && get().connByCwd[path]) await reconnect(path)
+}
+
+/**
+ * Changes a project's main folder, and applies `patch` to it. Its sessions stay:
+ * they are listed from the old folder too and continue in the new one. False
+ * when the user keeps the old folder, or the move fails.
+ */
+export async function moveProject(from: string, to: string, patch: WorkspacePatch): Promise<boolean> {
+  const before = get().prefs!.workspaces.find((w) => w.path === from)
+  if (before && !confirmUntrusted(before, patchWorkspace({ ...before, path: to }, patch))) return false
+  if (busy(from) && !confirm(t('A reply is still being written in this project. Changing the main folder stops it and drops queued messages. Continue?'))) return false
+  const moved = await api.prefs.moveWorkspace(from, to, patch)
+  if (!moved.ok) {
+    toast(t(moved.error.message), 'error')
+    return false
+  }
+  const prefs = moved.result
+  const st = get()
+  const selected = st.activeCwd === from
+  const active = st.activeSessionId ? st.sessions[st.activeSessionId] : undefined
+  const reopen = active?.cwd === from ? active : undefined
+  const sessions = Object.fromEntries(Object.entries(st.sessions).filter(([, s]) => s.cwd !== from))
+  // The open chat shows as loading until it is back.
+  if (reopen) sessions[reopen.id] = newSession(reopen.id, '', to, { loading: true, title: reopen.title })
+  const lists = { ...st.lists }
+  delete lists[from]
+  // Listed below: an entry already loading keeps the sidebar from asking as well.
+  if (selected) lists[to] = { items: [], loading: true }
+  const connByCwd = { ...st.connByCwd }
+  const old = connByCwd[from]
+  delete connByCwd[from]
+  // Before the old agent goes, so that its exit adds no errors to these sessions
+  // and nothing still holds the old path, which would add it back as a project.
+  set({ prefs, sessions, lists, connByCwd, activeCwd: selected ? to : st.activeCwd })
+  if (old) await api.acp.disconnect(old)
+  if (reopen) await loadSession(to, reopen.id)
+  if (selected) await refreshList(to)
+  return true
 }
 
 // ---------------------------------------------------------------------------
@@ -659,6 +781,8 @@ function onNotification(e: Extract<AcpEvent, { type: 'notification' }>) {
   const { connId, method, params } = e
   if (method === 'session/update') {
     const sid = params?.sessionId
+    // From the agent the session was open in before (restarted, or its project moved).
+    if (sid && get().sessions[sid] && get().sessions[sid].connId !== connId) return
     const held = sid && replay.get(sid)
     if (held) held.push(params.update)
     else if (sid && get().sessions[sid]) patchSession(sid, (x) => applyUpdate(x, params.update))
@@ -704,7 +828,8 @@ export function startEventLoop() {
         break
       case 'exit': {
         const c = get().conns[e.connId]
-        patchConn(e.connId, { status: c?.status === 'auth' ? 'auth' : 'closed', error: `kiro-cli acp exited (${e.code ?? e.signal})` })
+        // A failed start already says why; this can arrive after that.
+        if (c?.status !== 'error') patchConn(e.connId, { status: c?.status === 'auth' ? 'auth' : 'closed', error: `kiro-cli acp exited (${e.code ?? e.signal})` })
         for (const s of Object.values(get().sessions)) {
           if (s.connId !== e.connId) continue
           if (replay.has(s.id)) finishLoad(s.id)

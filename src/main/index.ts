@@ -1,11 +1,12 @@
 import { app, BrowserWindow, desktopCapturer, dialog, ipcMain, Menu, nativeTheme, shell, systemPreferences, type MenuItemConstructorOptions } from 'electron'
-import { writeFileSync } from 'node:fs'
+import { statSync, writeFileSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 import type { AcpEvent, ComputerStatus, ConnectOptions, McpServerSpec, MenuAction, Prefs, PtySpawnOptions, RpcError, RpcResult } from '../shared/ipc'
+import { moveWorkspace, patchWorkspace } from '../shared/workspace'
 import { AcpConnection } from './acp'
 import { extractText } from './extract'
 import { cliInfo, loadShellPath, runCli } from './cli'
-import { startEmployees, stopEmployees } from './employees'
+import { relocateEmployees, startEmployees, stopEmployees } from './employees'
 import { globalKiroDir, kiroTree, listWorkspaceFiles, readKiroFile, writeKiroFile, assertAllowed } from './files'
 import { getPrefs, setPrefs } from './prefs'
 import { killAllPty, killPty, resizePty, spawnPty, writePty } from './pty'
@@ -188,6 +189,14 @@ function rpcErr(e: unknown): RpcError {
   return { code: -32603, message: e instanceof Error ? e.message : String(e) }
 }
 
+function isDirectory(p: string): boolean {
+  try {
+    return statSync(p).isDirectory()
+  } catch {
+    return false
+  }
+}
+
 /** The built-in computer use MCP server (macOS). */
 function computerServer(): McpServerSpec | null {
   if (process.platform !== 'darwin') return null
@@ -250,6 +259,21 @@ function registerIpc() {
     if (patch.language) buildMenu()
     return next
   })
+  // Changes a project's main folder, with its other settings, and moves its
+  // digital employees. One synchronous step here, so their scheduler never sees
+  // prefs and employees disagree, or the new folder with the old trust.
+  ipcMain.handle('prefs:moveWorkspace', (_e, from: unknown, to: unknown, patch: unknown): RpcResult<Prefs> => {
+    try {
+      if (typeof from !== 'string' || typeof to !== 'string' || typeof patch !== 'object' || !patch || 'path' in patch) throw new Error('Invalid arguments')
+      if (!isAbsolute(to) || !isDirectory(to)) throw new Error('Choose an existing folder')
+      const workspaces = moveWorkspace(getPrefs().workspaces, from, to).map((w) => (w.path === to ? patchWorkspace(w, patch) : w))
+      const prefs = setPrefs({ workspaces })
+      relocateEmployees(from, to)
+      return { ok: true, result: prefs }
+    } catch (e) {
+      return { ok: false, error: rpcErr(e) }
+    }
+  })
 
   // ---- Files ---------------------------------------------------------------
   ipcMain.handle('fs:kiroTree', (_e, cwd: string | null) => ({
@@ -289,6 +313,11 @@ function registerIpc() {
     }
   })
   ipcMain.handle('fs:workspaceFiles', (_e, cwd: string) => listWorkspaceFiles(cwd))
+  // Which of these project folders are gone.
+  ipcMain.handle('fs:missingFolders', (_e, paths: unknown) => {
+    if (!Array.isArray(paths) || !paths.every((p) => typeof p === 'string')) throw new Error('Invalid arguments')
+    return paths.filter((p: string) => !isAbsolute(p) || !isDirectory(p))
+  })
   ipcMain.handle('fs:globalDir', () => globalKiroDir())
 
   // ---- Dialogs and shell ---------------------------------------------------

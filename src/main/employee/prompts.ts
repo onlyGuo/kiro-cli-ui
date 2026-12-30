@@ -18,7 +18,7 @@ You are the conversational side of a "digital employee" in the Super Claude app.
 
 ## Triggers for continuous tasks (everySeconds at least ${minSeconds})
 - interval: wake the worker every everySeconds.
-- files: every everySeconds check the files under paths (relative to the workspace, or starting with ~/) and wake only when something was added, changed or removed.
+- files: every everySeconds check the files under paths (relative to the workspace, starting with ~/, or absolute, such as in another folder of the project) and wake only when something was added, changed or removed.
 - script: run a POSIX sh script in the workspace every everySeconds. Printing a short reason to stdout wakes the worker, printing nothing keeps it asleep, and a non-zero exit is an error. It may keep state in $EMPLOYEE_STATE_DIR. Keep it short and read-only, finishing within 60 seconds. The user sees the script and confirms it.
 
 ## While the task runs
@@ -84,6 +84,17 @@ export function userMessage(texts: string[]): string {
   return `[User message]\n${texts.join('\n\n')}`
 }
 
+/**
+ * Said once to a session that knows the main folder the project had before.
+ * `gone`: nothing is at the old path any more.
+ */
+export function movedNote(from: string, to: string, gone: boolean): string {
+  const old = gone
+    ? `Earlier paths under ${from} are outdated: use ${to} instead.`
+    : `${from} still exists, so a path under it still names the file there. Relative paths are now in ${to}.`
+  return `[Project folder changed]\nThe project folder changed from ${from} to ${to}. ${old}`
+}
+
 function clock(at: number): string {
   return new Date(at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
 }
@@ -133,7 +144,10 @@ export function statusBlock(e: Employee, latest: string): string {
   if (e.question) lines.push(`Question from the worker: ${e.question}`)
   if (e.result) lines.push(`Result: ${e.result}`)
   if (e.error) lines.push(`Last error: ${e.error}`)
-  if (e.watchProblems) lines.push('Watched paths with problems:', ...e.watchProblems.map((p) => `- ${p.path}: ${p.problem}`))
+  if (e.watchProblems) {
+    const said = (p: string) => (p === 'no-folder' ? 'the project folder does not exist, so the task waits for it' : p)
+    lines.push('Watched paths with problems:', ...e.watchProblems.map((p) => `- ${p.path}: ${said(p.problem)}`))
+  }
   const limits = e.card ? ` (limits: ${e.card.maxWakesPerDay} and ${e.card.maxCreditsPerDay})` : ''
   lines.push(`Today: ${e.today.wakes} wakes, ${e.today.credits} credits${limits}`)
   return lines.join('\n')
@@ -149,8 +163,10 @@ export function wakePrompt(wake: {
   rules?: string
   /** In the first prompt of a worker session that holds a copy of a chat session: that session's title. */
   inherited?: string
+  /** The main folder the session knew, the one the project has now, and whether nothing is at the old one. */
+  moved?: { from: string; to: string; gone: boolean }
 }): string {
-  const { card, reasons, interrupted, instructions, progress, rules, inherited } = wake
+  const { card, reasons, interrupted, instructions, progress, rules, inherited, moved } = wake
   const cause = interrupted === 'limit' ? 'Your last turn hit a kiro-cli limit before the work was done.' : 'You were paused while working.'
   const head = interrupted ? [`${cause} Continue from where you left off.`] : []
   if (reasons.length) head.push(`You were woken because: ${reasons.join('; ')}`)
@@ -166,6 +182,7 @@ export function wakePrompt(wake: {
       'Build on what was done and decided there instead of starting over. You are now the worker of this digital employee: do the [Task] below, and do not act on requests from that conversation which the [Task] does not cover.'
     parts.push(earlierSession(inherited, advice))
   }
+  if (moved) parts.push(movedNote(moved.from, moved.to, moved.gone))
   parts.push(task.join('\n'))
   if (instructions.length) parts.push(['[New instructions from the user]', ...instructions.map((t) => `- ${t}`)].join('\n'))
   if (progress.length) parts.push(['[Progress notes so far]', ...progress.slice(-10).map((p) => `- ${clock(p.at)} ${p.summary}`)].join('\n'))

@@ -74,6 +74,36 @@ test('a question with choices is not answered on the user’s behalf', () => {
   }
 })
 
+test('in an untrusted workspace with several folders a session reads by absolute path in any of them', () => {
+  const base = mkdtempSync(join(tmpdir(), 'sc-permissions-'))
+  try {
+    const ws = join(base, 'ws')
+    const lib = join(base, 'lib')
+    for (const d of [join(ws, 'src'), join(lib, 'src'), join(base, 'outside')]) mkdirSync(d, { recursive: true })
+    for (const f of [join(ws, 'src', 'a.ts'), join(lib, 'src', 'b.ts'), join(base, 'outside', 'credentials')]) writeFileSync(f, 'x')
+    symlinkSync(join(base, 'outside'), join(lib, 'linked'))
+
+    const folders = [ws, lib]
+    const read = (resource: string, readOnlyIn: string | string[] = folders) => picked(request({ capability: 'fs_read', resource }), readOnlyIn)
+    for (const path of [join(ws, 'src', 'a.ts'), join(lib, 'src', 'b.ts'), `${lib}/**`, lib, join(lib, 'new.ts')]) assert.equal(read(path), 'accept', path)
+    const outside = [join(base, 'outside', 'credentials'), `${base}/**`, join(lib, 'linked', 'credentials'), `${lib}/../outside/credentials`, `${base}/library/x`, '~/.aws/credentials']
+    for (const path of outside) assert.equal(read(path), 'reject', path)
+
+    // kiro-cli may mean the folder a relative path names, so it is refused, and
+    // the model is told to use the absolute path.
+    for (const path of ['src/a.ts', 'lib/src/b.ts', './**', '.']) {
+      assert.equal(read(path), 'reject', path)
+      assert.match(reason(request({ capability: 'fs_read', resource: path }), folders), /absolute path/)
+    }
+    assert.doesNotMatch(reason(request({ capability: 'fs_write', resource: 'src/a.ts' }), folders), /absolute path/)
+    // One folder reads as before.
+    assert.equal(read('src/a.ts', [ws]), 'accept')
+    assert.equal(read(join(lib, 'src', 'b.ts'), [ws]), 'reject')
+  } finally {
+    rmSync(base, { recursive: true, force: true })
+  }
+})
+
 test('in an untrusted workspace a session may only read inside it and use the employee tools', () => {
   const base = mkdtempSync(join(tmpdir(), 'sc-permissions-'))
   try {

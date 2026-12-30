@@ -20,6 +20,7 @@ import {
   Wrench
 } from 'lucide-react'
 import { useEffect, useState } from 'react'
+import { extraFolders } from '../../../shared/workspace'
 import { Composer } from '../components/Composer'
 import { Transcript } from '../components/Transcript'
 import { Dropdown, Spinner } from '../components/ui'
@@ -90,6 +91,7 @@ function Header({ session, cwd }: { session: SessionState | null; cwd: string | 
   const [editing, setEditing] = useState(false)
   const [title, setTitle] = useState('')
   const toggle = (i: typeof inspector) => set({ inspector: inspector === i ? null : i })
+  const extras = ws ? extraFolders(ws) : []
 
   const status =
     conn?.status === 'ready' ? (
@@ -142,9 +144,14 @@ function Header({ session, cwd }: { session: SessionState | null; cwd: string | 
           </div>
         )}
         {cwd && (
-          <div className="header-sub">
-            {cwd}
-            {ws?.trust === 'untrusted' && <span style={{ color: 'var(--warn)' }}> · {t('untrusted')}</span>}
+          <div className="header-sub project-path">
+            <span className="ellipsis">{cwd}</span>
+            {extras.length > 0 && (
+              <span className="pill nodrag" title={extras.join('\n')}>
+                +{extras.length}
+              </span>
+            )}
+            {ws?.trust === 'untrusted' && <span style={{ color: 'var(--warn)' }}>· {t('untrusted')}</span>}
           </div>
         )}
       </div>

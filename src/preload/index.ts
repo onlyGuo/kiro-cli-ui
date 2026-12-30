@@ -14,6 +14,7 @@ import type {
   RpcError,
   RpcResult
 } from '../shared/ipc'
+import type { WorkspacePatch } from '../shared/workspace'
 
 function on<T>(channel: string, cb: (payload: T) => void): () => void {
   const fn = (_e: unknown, payload: T) => cb(payload)
@@ -74,7 +75,9 @@ const api = {
   },
   prefs: {
     get: (): Promise<Prefs> => ipcRenderer.invoke('prefs:get'),
-    set: (patch: Partial<Prefs>): Promise<Prefs> => ipcRenderer.invoke('prefs:set', patch)
+    set: (patch: Partial<Prefs>): Promise<Prefs> => ipcRenderer.invoke('prefs:set', patch),
+    /** Changes a project's main folder from `from` to `to`, applying `patch` to it. */
+    moveWorkspace: (from: string, to: string, patch: WorkspacePatch): Promise<RpcResult<Prefs>> => ipcRenderer.invoke('prefs:moveWorkspace', from, to, patch)
   },
   fs: {
     kiroTree: (cwd: string | null): Promise<{ global: KiroTree; workspace: KiroTree | null }> =>
@@ -83,6 +86,8 @@ const api = {
     write: (p: string, content: string): Promise<RpcResult<null>> => ipcRenderer.invoke('fs:write', p, content),
     trash: (p: string): Promise<RpcResult<null>> => ipcRenderer.invoke('fs:trash', p),
     workspaceFiles: (cwd: string): Promise<string[]> => ipcRenderer.invoke('fs:workspaceFiles', cwd),
+    /** Which of `paths` are not existing folders. */
+    missingFolders: (paths: string[]): Promise<string[]> => ipcRenderer.invoke('fs:missingFolders', paths),
     globalDir: (): Promise<string> => ipcRenderer.invoke('fs:globalDir'),
     pathForFile: (f: File): string => webUtils.getPathForFile(f),
     extractText: (p: string): Promise<RpcResult<{ text: string; truncated: boolean } | null>> => ipcRenderer.invoke('fs:extractText', p)

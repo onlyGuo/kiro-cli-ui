@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -49,13 +49,14 @@ function setup(t: { after: (fn: () => Promise<void>) => void }) {
   const notices: EmployeeNotice[] = []
   const events: EmployeeEvent[] = []
   const managers: EmployeeManager[] = []
-  const broken = { spawn: false }
+  const broken: { spawn: boolean; onSpawn?: () => void } = { spawn: false }
   const mockEnv: Record<string, string> = {}
   let awake = false
 
   // Frames JSON-RPC like AcpConnection does, without Electron.
   const spawnAgent: SpawnAgent = (opts, emit) => {
     if (broken.spawn) throw new Error('kiro-cli was not found')
+    broken.onSpawn?.()
     spawned.push(opts)
     const connId = randomUUID()
     const child = spawn(process.execPath, [MOCK, 'acp', '--agent-engine=v3'], { cwd: opts.cwd, env: { ...process.env, TMPDIR: mockStore, ...mockEnv } })
@@ -75,13 +76,17 @@ function setup(t: { after: (fn: () => Promise<void>) => void }) {
       } else if (m.id != null) emit({ type: 'request', connId, id: m.id, method: m.method, params: m.params })
       else emit({ type: 'notification', connId, method: m.method, params: m.params })
     })
-    child.on('close', (code, signal) => {
+    const exited = (code: number | null, signal: string | null) => {
+      if (closed) return
       closed = true
       processes.delete(child)
       for (const done of pending.values()) done(gone)
       pending.clear()
       emit({ type: 'exit', connId, code, signal })
-    })
+    }
+    child.on('close', exited)
+    // A working folder that is gone fails the spawn itself.
+    child.on('error', () => exited(null, null))
     return {
       request(method, params, done) {
         if (closed) return done(gone)
@@ -200,6 +205,16 @@ const batch = (from: number, to: number) => Array.from({ length: to - from + 1 }
 /** The wake reasons in a worker prompt, and the batch files they name. */
 const woken = (prompt: string) => /^You were woken because: (.*)$/m.exec(prompt)?.[1] ?? ''
 const named = (prompt: string) => woken(prompt).match(/inbox\/f\d+\.txt/g) ?? []
+
+/** Renames the workspace folder and moves its employees, as choosing a new main folder does. */
+function moveProject(s: ReturnType<typeof setup>, m: EmployeeManager, to: string) {
+  const from = s.prefs.workspaces[0].path
+  renameSync(from, to)
+  s.prefs.workspaces[0].path = to
+  m.relocate(from, to)
+}
+
+const movedNote = (from: string, to: string) => `[Project folder changed]\nThe project folder changed from ${from} to ${to}.`
 
 test('intake asks first; after Start a new file wakes the worker once', LONG, async (t) => {
   const s = setup(t)
@@ -1540,3 +1555,492 @@ test('files waiting when a card is applied are handled in its first round', LONG
   assert.deepEqual(get().wakes.map((w) => w.reason), ['task started; files changed: added inbox/a.txt'])
 })
 
+test('the project’s extra folders reach every employee session, and a change restarts the side chat', LONG, async (t) => {
+  const s = setup(t)
+  const lib = join(dirname(s.ws), 'lib')
+  const docs = join(dirname(s.ws), 'docs')
+  for (const d of [lib, docs]) mkdirSync(d)
+  const folders = (extra?: string[]) => (s.prefs.workspaces[0].extraFolders = extra)
+  const opened = (method: string) => s.sent.filter((x) => x.method === method).map((x) => x.params.additionalDirectories)
+  // One that is missing is left out.
+  folders([lib, join(dirname(s.ws), 'gone')])
+  let m = s.manager()
+  const id = await s.start(m, 'continuous every 1: watch the inbox', { runNow: false })
+  const get = () => s.current(m, id)
+  const replies = () => m.chat(id).flatMap((c) => (c.role === 'employee' && !c.streaming ? [c.text] : []))
+  const tell = async (text: string) => {
+    const before = replies().length
+    await m.send(id, text)
+    await until(`answer to ${text}`, () => replies().length > before && !get().replying)
+    return replies().at(-1)
+  }
+  for (const [i, name] of ['a', 'b'].entries()) {
+    s.file(`inbox/${name}.txt`)
+    await until(`wake ${i + 1}`, () => get().wakes[i]?.outcome === 'ok')
+  }
+  assert.deepEqual(opened('session/new'), [[lib], [lib]], 'side chat and work session')
+  assert.deepEqual(opened('session/load'), [[lib]], 'the work session again')
+  const leftOut = () => m.chat(id).flatMap((c) => (c.role === 'system' && c.code === 'left-out' ? [c.text] : []))
+  assert.deepEqual(leftOut(), [join(dirname(s.ws), 'gone')], 'named once, not by each session')
+
+  // The side chat keeps its process until the folders change.
+  const spawned = s.spawned.length
+  await tell('how is it going?')
+  assert.equal(s.spawned.length, spawned)
+  folders([lib, docs])
+  await tell('how is it going?')
+  assert.equal(s.spawned.length, spawned + 1)
+  assert.deepEqual(opened('session/load').at(-1), [lib, docs])
+  folders(undefined)
+  await tell('how is it going?')
+  assert.ok(!('additionalDirectories' in s.sent.filter((x) => x.method === 'session/load').at(-1)!.params))
+
+  // Untrusted, it reads inside any of the folders by absolute path, and nothing else.
+  folders([lib])
+  s.prefs.workspaces[0].trust = 'untrusted'
+  for (const path of [join(lib, 'x.txt'), join(s.ws, 'inbox', 'a.txt')]) assert.equal(await tell(`READ_FILE ${path}`), 'Read: accept.')
+  for (const path of ['inbox/a.txt', join(docs, 'x.txt'), join(dirname(s.ws), 'x.txt')]) assert.equal(await tell(`READ_FILE ${path}`), 'Read: reject.')
+  s.prefs.workspaces[0].trust = 'trusted'
+
+  // The copies of an inherited session, and opening them.
+  s.chatSession('sess-chat', 'hi', 'hello')
+  const hired = (await m.create({ cwd: s.ws, task: 'one-time: tidy', source: { sessionId: 'sess-chat' } })).id
+  await until('task card', () => s.current(m, hired).proposal && !s.current(m, hired).replying)
+  assert.deepEqual(opened('session/fork'), [[lib], [lib]])
+  assert.deepEqual(opened('session/load').at(-1), [lib])
+
+  // The work session replayed after a relaunch.
+  await m.shutdown()
+  m = s.manager()
+  await m.transcript(id)
+  const load = s.sent.filter((x) => x.method === 'session/load').at(-1)!.params
+  assert.deepEqual([load.sessionId, load.additionalDirectories], [get().workerSessionId, [lib]])
+})
+
+test('an employee moves with its project folder; a renamed folder alone is no change', LONG, async (t) => {
+  const s = setup(t)
+  let m = s.manager()
+  const id = await s.start(m, 'continuous every 1: watch the inbox', { runNow: false })
+  const get = () => s.current(m, id)
+  const round = (n: number) => until(`wake ${n}`, () => get().wakes[n - 1]?.outcome === 'ok')
+  const moves = () => m.chat(id).flatMap((c) => (c.role === 'system' && c.code === 'moved' ? [c.text] : []))
+  s.file('inbox/a.txt')
+  await round(1)
+
+  // What had not been handled when the folder moved still is, also after a relaunch.
+  await m.pause(id)
+  s.file('inbox/b.txt')
+  const first = `${s.ws}-moved`
+  moveProject(s, m, first)
+  assert.equal(get().cwd, first)
+  assert.deepEqual(moves(), [first])
+  await m.shutdown()
+  m = s.manager()
+  await m.resume(id)
+  await round(2)
+  assert.equal(get().wakes[1].reason, 'files changed: added inbox/b.txt')
+
+  const second = `${s.ws}-again`
+  moveProject(s, m, second)
+  await sleep(2500)
+  assert.equal(get().wakes.length, 2, 'nothing new in the renamed folder')
+  assert.equal(get().watchProblems, undefined)
+  writeFileSync(join(second, 'inbox', 'c.txt'), 'data')
+  await round(3)
+  assert.equal(get().wakes[2].reason, 'files changed: added inbox/c.txt')
+  writeFileSync(join(second, 'inbox', 'd.txt'), 'data')
+  await round(4)
+
+  // Each move is told once, and the sessions open in the new folder.
+  const prompts = s.workerPrompts(get())
+  assert.ok(!prompts[0].includes('[Project folder changed]'))
+  assert.ok(prompts[1].includes(movedNote(s.ws, first)))
+  assert.ok(prompts[2].includes(movedNote(first, second)))
+  assert.ok(!prompts[3].includes('[Project folder changed]'))
+  const load = s.sent.filter((x) => x.method === 'session/load' && x.params.sessionId === get().workerSessionId).at(-1)!
+  assert.equal(load.params.cwd, second)
+  assert.equal(s.spawned.at(-1)!.cwd, second)
+  const tell = async () => {
+    const before = s.prompts(get().frontSessionId).length
+    await m.send(id, 'how is it going?')
+    await until('answer', () => s.prompts(get().frontSessionId).length > before && !get().replying)
+    return s.prompts(get().frontSessionId).at(-1)!
+  }
+  // The side chat was last prompted before either move.
+  assert.ok((await tell()).includes(movedNote(s.ws, second)))
+  assert.ok(!(await tell()).includes('[Project folder changed]'))
+
+  // The project's trust holds in the new folder.
+  s.prefs.workspaces[0].trust = 'untrusted'
+  writeFileSync(join(second, 'inbox', 'e.txt'), 'data')
+  await until('paused', () => get().phase === 'paused')
+  assert.equal(get().error, 'untrusted')
+  assert.equal(get().wakes.length, 4)
+})
+
+test('an absolute watched path into a renamed folder is reported missing, without a wake', LONG, async (t) => {
+  const s = setup(t)
+  const m = s.manager()
+  const id = await s.start(m, 'continuous every 1: watch the inbox', { runNow: false })
+  const get = () => s.current(m, id)
+  const inbox = join(s.ws, 'inbox')
+  await s.propose(m, id, files(1, inbox))
+  await m.confirm(id, { runNow: false })
+  s.file('inbox/a.txt')
+  await until('wake', () => get().wakes[0]?.outcome === 'ok')
+  moveProject(s, m, `${s.ws}-moved`)
+  await until('warning', () => get().watchProblems)
+  assert.deepEqual(get().watchProblems, [{ path: inbox, problem: 'missing' }])
+  await sleep(2500)
+  assert.equal(get().wakes.length, 1, 'its files are not reported as removed')
+})
+
+test('a run working while the project moves restarts in the new folder, with its reason and instructions', LONG, async (t) => {
+  const s = setup(t)
+  const m = s.manager()
+  const { id } = await m.create({ cwd: s.ws, task: 'continuous every 1: SLOW watch of the inbox' })
+  const get = () => s.current(m, id)
+  const step = (wakes: number) => until('a step in flight', () => get().wakes.length === wakes && get().run?.step === 'Slow step 1')
+  const round = (n: number) => until(`wake ${n}`, () => get().wakes[n - 1]?.outcome === 'ok')
+  const cancels = () => s.sent.filter((x) => x.method === 'session/cancel').length
+  await until('task card', () => get().proposal && !get().replying)
+  await m.send(id, 'also count the lines')
+  await until('relayed', () => get().inbox.length === 1 && !get().replying)
+  await m.confirm(id)
+  await step(1)
+
+  const first = `${s.ws}-moved`
+  moveProject(s, m, first)
+  assert.equal(cancels(), 1, 'cancelled without waiting for the step')
+  await round(2)
+  assert.equal(get().wakes[0].outcome, 'restarted')
+  assert.equal(get().wakes[1].reason, 'task started')
+  const prompt = s.workerPrompts(get()).at(-1)!
+  assert.match(prompt, /^You were paused while working\. Continue from where you left off\.\nYou were woken because: task started$/m)
+  assert.ok(prompt.includes(movedNote(s.ws, first)))
+  assert.match(prompt, /- also count the lines/)
+  assert.deepEqual(get().inbox, [])
+  assert.equal(s.spawned.at(-1)!.cwd, first)
+
+  // The same for changed files.
+  writeFileSync(join(first, 'inbox', 'a.txt'), 'data')
+  await step(3)
+  const second = `${s.ws}-again`
+  moveProject(s, m, second)
+  await round(4)
+  assert.equal(get().wakes[3].reason, 'files changed: added inbox/a.txt')
+
+  // A run still starting is taken back and started over.
+  writeFileSync(join(second, 'inbox', 'b.txt'), 'data')
+  await until('a run starting', () => get().run?.state === 'starting', 15_000, 5)
+  const third = `${s.ws}-third`
+  moveProject(s, m, third)
+  await round(5)
+  assert.equal(get().wakes[4].reason, 'files changed: added inbox/b.txt')
+  assert.equal(get().today.wakes, 5, 'counted once')
+  assert.ok(s.workerPrompts(get()).at(-1)!.includes(movedNote(second, third)))
+
+  // A pause under way stays a pause.
+  writeFileSync(join(third, 'inbox', 'c.txt'), 'data')
+  await step(6)
+  await m.pause(id)
+  const fourth = `${s.ws}-fourth`
+  moveProject(s, m, fourth)
+  await until('paused', () => !get().run)
+  assert.equal(get().wakes[5].outcome, 'paused')
+  assert.equal(get().phase, 'paused')
+  await m.resume(id)
+  // Moved back while the round that was told of the move works: the next says so.
+  await step(7)
+  moveProject(s, m, third)
+  await round(8)
+  assert.equal(get().wakes[7].reason, 'files changed: added inbox/c.txt')
+  assert.ok(s.workerPrompts(get()).at(-1)!.includes(movedNote(fourth, third)))
+  await sleep(2500)
+  assert.equal(get().wakes.length, 8)
+})
+
+test('a turn that ends before the move cancels it leaves its files handled', LONG, async (t) => {
+  const s = setup(t)
+  const m = s.manager()
+  const id = await s.start(m, 'continuous every 1: SLOW DEAF_WORK WRITE_REPORT on the inbox', { runNow: false })
+  const get = () => s.current(m, id)
+  s.file('inbox/a.txt')
+  await until('a step in flight', () => get().run?.step === 'Slow step 1')
+  const to = `${s.ws}-moved`
+  moveProject(s, m, to)
+  await until('the round to end', () => !get().run)
+  assert.equal(get().wakes[0].outcome, 'ok')
+  assert.ok(s.sent.some((x) => x.method === 'session/cancel'))
+  // The file it was given, and the report it wrote, count under the new folder.
+  await sleep(2500)
+  assert.equal(get().wakes.length, 1)
+  writeFileSync(join(to, 'inbox', 'b.txt'), 'data')
+  await until('next wake', () => get().wakes[1]?.outcome === 'ok')
+  assert.equal(get().wakes[1].reason, 'files changed: added inbox/b.txt')
+  assert.ok(s.workerPrompts(get()).at(-1)!.includes(movedNote(s.ws, to)))
+})
+
+test('a side-chat reply under way ends without an error when the project moves', LONG, async (t) => {
+  const s = setup(t)
+  const m = s.manager()
+  const id = await s.start(m, 'continuous every 60: watch the inbox', { runNow: false })
+  const get = () => s.current(m, id)
+  await m.send(id, 'LONG_REPLY')
+  await until('a reply under way', () => m.chat(id).some((c) => c.role === 'employee' && c.streaming))
+  const to = `${s.ws}-moved`
+  moveProject(s, m, to)
+  await until('ended', () => !get().replying)
+  const codes = m.chat(id).flatMap((c) => (c.role === 'system' ? [c.code] : []))
+  assert.deepEqual(codes.slice(-2), ['interrupted', 'moved'])
+  assert.ok(!codes.includes('error'))
+  await until('its process to exit', () => s.processes.size === 0)
+  await m.send(id, 'how is it going?')
+  await s.reply(m, id, /Here is where things stand/)
+  assert.equal(s.spawned.at(-1)!.cwd, to)
+  assert.ok(s.prompts(get().frontSessionId).at(-1)!.includes(movedNote(s.ws, to)))
+})
+
+test('a main folder renamed before the setting changes holds its employees, without failures', LONG, async (t) => {
+  const s = setup(t)
+  const m = s.manager()
+  const watcher = await s.start(m, 'continuous every 1: watch the inbox', { runNow: false })
+  const scripted = await s.start(m, 'continuous every 1: script watch', { runNow: false })
+  const both = [watcher, scripted]
+  const get = (id: string) => s.current(m, id)
+  const lines = (id: string) => m.chat(id).flatMap((c) => (c.role === 'system' && c.code === 'watch' ? [c.text] : []))
+  s.file('inbox/a.txt')
+  await until('first wake', () => get(watcher).wakes[0]?.outcome === 'ok')
+
+  // Renamed on disk, as the user does before choosing the new location.
+  const to = `${s.ws}-moved`
+  renameSync(s.ws, to)
+  await until('both held', () => both.every((id) => get(id).watchProblems))
+  const spawned = s.spawned.length
+  await sleep(2500)
+  for (const id of both) {
+    assert.deepEqual(get(id).watchProblems, [{ path: s.ws, problem: 'no-folder' }])
+    assert.deepEqual([get(id).phase, get(id).error, get(id).wakes.length], ['active', undefined, id === watcher ? 1 : 0])
+    assert.deepEqual(lines(id), [`no-folder:${s.ws}`])
+  }
+  assert.equal(s.spawned.length, spawned, 'no run was tried')
+  assert.deepEqual(s.notices.map((n) => n.kind), ['folder', 'folder'])
+
+  // Renamed back, they carry on by themselves.
+  renameSync(to, s.ws)
+  await until('both free', () => both.every((id) => !get(id).watchProblems))
+  s.file('flag.txt', 'go')
+  await until('a script wake', () => get(scripted).wakes[0]?.outcome === 'ok')
+  assert.equal(get(watcher).wakes.length, 1)
+
+  // Paused while held: the note still goes once the folder is back.
+  renameSync(s.ws, to)
+  await until('held', () => get(watcher).watchProblems)
+  await m.pause(watcher)
+  renameSync(to, s.ws)
+  await until('free', () => !get(watcher).watchProblems)
+  assert.equal(get(watcher).phase, 'paused')
+  await m.resume(watcher)
+
+  // Renamed again, then chosen in the project settings.
+  renameSync(s.ws, to)
+  await until('held again', () => both.every((id) => get(id).watchProblems))
+  assert.deepEqual(lines(watcher), [`no-folder:${s.ws}`], 'told once')
+  s.prefs.workspaces[0].path = to
+  m.relocate(s.ws, to)
+  assert.ok(both.every((id) => !get(id).watchProblems))
+  writeFileSync(join(to, 'inbox', 'b.txt'), 'data')
+  writeFileSync(join(to, 'flag.txt'), 'again')
+  await until('wakes in the new folder', () => both.every((id) => get(id).wakes[1]?.outcome === 'ok'))
+  assert.equal(get(watcher).wakes[1].reason, 'files changed: added inbox/b.txt')
+  assert.equal(get(scripted).wakes[1].reason, 'again')
+})
+
+test('a round under way when the folder is renamed before the setting changes is not lost or failed', LONG, async (t) => {
+  const s = setup(t)
+  const m = s.manager()
+  const id = await s.start(m, 'continuous every 1: SLOW watch of the inbox', { runNow: false })
+  const get = () => s.current(m, id)
+  const step = (wakes: number) => until('a step in flight', () => get().wakes.length === wakes && get().run?.step === 'Slow step 1')
+  const to = `${s.ws}-moved`
+
+  // One that ends normally: what it was given stays handled.
+  s.file('inbox/a.txt')
+  await step(1)
+  renameSync(s.ws, to)
+  await until('held', () => get().watchProblems)
+  assert.equal(get().wakes[0].outcome, 'ok')
+  renameSync(to, s.ws)
+  await until('free', () => !get().watchProblems)
+  await sleep(2500)
+  assert.equal(get().wakes.length, 1, 'its file is not reported again')
+
+  // One that fails is not counted, and is redone in the new folder.
+  s.file('inbox/b.txt')
+  await step(2)
+  renameSync(s.ws, to)
+  for (const p of s.processes) p.kill('SIGKILL')
+  await until('the round to end', () => !get().run)
+  assert.deepEqual([get().wakes[1].outcome, get().error, get().phase], ['paused', undefined, 'active'])
+  await sleep(1500)
+  assert.equal(get().wakes.length, 2)
+  s.prefs.workspaces[0].path = to
+  m.relocate(s.ws, to)
+  await until('redone', () => get().wakes[2]?.outcome === 'ok')
+  assert.equal(get().wakes[2].reason, 'files changed: added inbox/b.txt')
+  assert.match(s.workerPrompts(get()).at(-1)!, /^You were paused while working\./)
+})
+
+test('a check script that fails as its folder goes away is not counted', LONG, async (t) => {
+  const s = setup(t)
+  const m = s.manager()
+  const id = await s.start(m, 'continuous every 60: watch the inbox', { runNow: false })
+  const get = () => s.current(m, id)
+  await s.propose(m, id, script(`mv "${s.ws}" "${s.ws}-moved"; exit 1`))
+  await m.confirm(id, { runNow: false })
+  await until('held', () => get().watchProblems)
+  assert.deepEqual([get().watchProblems?.[0].problem, get().error, get().phase], ['no-folder', undefined, 'active'])
+})
+
+test('a run whose folder goes away before it is asked for is taken back, without a failure', LONG, async (t) => {
+  const s = setup(t)
+  const m = s.manager()
+  const id = await s.start(m, 'continuous every 1: watch the inbox', { runNow: false })
+  const get = () => s.current(m, id)
+  const to = `${s.ws}-moved`
+  s.broken.onSpawn = () => {
+    s.broken.onSpawn = undefined
+    renameSync(s.ws, to)
+  }
+  s.file('inbox/a.txt')
+  await until('held', () => get().watchProblems)
+  assert.deepEqual([get().wakes, get().today.wakes, get().error, get().phase], [[], 0, undefined, 'active'])
+  s.prefs.workspaces[0].path = to
+  m.relocate(s.ws, to)
+  await until('wake', () => get().wakes[0]?.outcome === 'ok')
+  assert.equal(get().wakes[0].reason, 'files changed: added inbox/a.txt')
+  assert.ok(!s.workerPrompts(get()).at(-1)!.startsWith('You were paused'))
+})
+
+test('what a round wrote or moved while the folder was missing does not wake it again', LONG, async (t) => {
+  const s = setup(t)
+  const m = s.manager()
+  const id = await s.start(m, 'continuous every 1: SLOW WRITE_REPORT on the inbox', { runNow: false })
+  const get = () => s.current(m, id)
+  const step = (wakes: number) => until('a step in flight', () => get().wakes.length === wakes && get().run?.step === 'Slow step 1')
+  const to = `${s.ws}-moved`
+
+  // The report it wrote, and a file it moved away without a tool saying so.
+  s.file('inbox/a.txt')
+  await step(1)
+  renameSync(s.ws, to)
+  rmSync(join(to, 'inbox', 'a.txt'))
+  await until('held', () => get().watchProblems)
+  renameSync(to, s.ws)
+  await until('free', () => !get().watchProblems)
+  await sleep(2500)
+  assert.equal(get().wakes.length, 1)
+
+  // The same when the new location is chosen.
+  s.file('inbox/b.txt')
+  await step(2)
+  renameSync(s.ws, to)
+  rmSync(join(to, 'inbox', 'b.txt'))
+  await until('held again', () => get().watchProblems)
+  s.prefs.workspaces[0].path = to
+  m.relocate(s.ws, to)
+  await sleep(2500)
+  assert.deepEqual(get().wakes.map((w) => w.reason), ['files changed: added inbox/a.txt', 'files changed: added inbox/b.txt'])
+  writeFileSync(join(to, 'inbox', 'c.txt'), 'data')
+  await until('next wake', () => get().wakes[2]?.outcome === 'ok')
+  assert.equal(get().wakes[2].reason, 'files changed: added inbox/c.txt')
+})
+
+test('a switch to another existing folder starts from what it holds, with nothing reported removed', LONG, async (t) => {
+  const s = setup(t)
+  const m = s.manager()
+  const id = await s.start(m, 'continuous every 1: watch the inbox', { runNow: false })
+  const get = () => s.current(m, id)
+  const round = (n: number) => until(`wake ${n}`, () => get().wakes[n - 1]?.outcome === 'ok')
+  const inbox = (folder: string, name: string) => join(folder, 'inbox', name)
+  const move = (to: string) => {
+    const from = s.prefs.workspaces[0].path
+    s.prefs.workspaces[0].path = to
+    m.relocate(from, to)
+  }
+  s.file('inbox/a.txt')
+  await round(1)
+
+  // Another checkout, with files of its own, one under the same name.
+  const other = join(dirname(s.ws), 'other')
+  mkdirSync(join(other, 'inbox'), { recursive: true })
+  for (const name of ['a.txt', 'z.txt']) writeFileSync(inbox(other, name), 'theirs')
+  move(other)
+  await sleep(2500)
+  assert.equal(get().wakes.length, 1, 'nothing added, modified or removed')
+  writeFileSync(inbox(other, 'b.txt'), 'data')
+  await round(2)
+  assert.equal(get().wakes[1].reason, 'files changed: added inbox/b.txt')
+
+  // A copy: what was not handled yet still is, and nothing else.
+  await m.pause(id)
+  writeFileSync(inbox(other, 'c.txt'), 'data')
+  writeFileSync(inbox(other, 'a.txt'), 'changed')
+  rmSync(inbox(other, 'z.txt'))
+  const copy = join(dirname(s.ws), 'copy')
+  cpSync(other, copy, { recursive: true })
+  move(copy)
+  await m.resume(id)
+  await round(3)
+  assert.equal(get().wakes[2].reason, 'files changed: added inbox/c.txt, modified inbox/a.txt, removed inbox/z.txt')
+
+  // A folder without the inbox. The files are where they were, handled or not.
+  await m.pause(id)
+  writeFileSync(inbox(copy, 'd.txt'), 'data')
+  writeFileSync(inbox(copy, 'a.txt'), 'changed again')
+  const bare = join(dirname(s.ws), 'bare')
+  mkdirSync(bare)
+  move(bare)
+  await m.resume(id)
+  await until('warning', () => get().watchProblems)
+  await sleep(2500)
+  assert.deepEqual(get().watchProblems, [{ path: 'inbox', problem: 'missing' }])
+  assert.equal(get().wakes.length, 3)
+})
+
+test('the move note keeps paths of a folder that stays, and a script naming it is pointed out', LONG, async (t) => {
+  const s = setup(t)
+  const m = s.manager()
+  const id = await s.start(m, 'continuous every 60: watch the inbox', { runNow: false })
+  const get = () => s.current(m, id)
+  const lines = () => m.chat(id).flatMap((c) => (c.role === 'system' && (c.code === 'moved' || c.code === 'old-path') ? [`${c.code} ${c.text}`] : []))
+  const card = async (command: string) => {
+    await s.propose(m, id, script(command))
+    await m.confirm(id, { runNow: false })
+  }
+  const move = (from: string, to: string) => {
+    s.prefs.workspaces[0].path = to
+    m.relocate(from, to)
+  }
+  const told = async () => {
+    const before = s.prompts(get().frontSessionId).length
+    await m.send(id, 'how is it going?')
+    await until('answer', () => s.prompts(get().frontSessionId).length > before && !get().replying)
+    return s.prompts(get().frontSessionId).at(-1)!
+  }
+
+  // A folder whose name only starts with the old one is another one.
+  await card(`cat "${s.ws}-old/flag.txt" 2>/dev/null; true`)
+  const next = join(dirname(s.ws), 'next')
+  mkdirSync(next)
+  move(s.ws, next)
+  assert.deepEqual(lines(), [`moved ${next}`])
+  assert.ok((await told()).includes(`${movedNote(s.ws, next)} ${s.ws} still exists, so a path under it still names the file there.`))
+
+  await card(`ls "${next}/inbox" 2>/dev/null; true`)
+  const third = join(dirname(s.ws), 'third')
+  renameSync(next, third)
+  move(next, third)
+  assert.deepEqual(lines().slice(1), [`moved ${third}`, `old-path ${next}`])
+  assert.ok((await told()).includes(`${movedNote(next, third)} Earlier paths under ${next} are outdated: use ${third} instead.`))
+})

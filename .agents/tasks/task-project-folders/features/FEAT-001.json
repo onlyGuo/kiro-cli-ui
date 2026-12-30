@@ -1,0 +1,26 @@
+{
+  "id": "FEAT-001",
+  "type": "chore",
+  "description": "Environment baseline: confirm the existing typecheck, unit tests, build and e2e run are green on the untouched tree (HEAD 25e6a53), so later failures can be attributed.",
+  "status": "completed",
+  "steps": [
+    "Confirm `git status --short` shows nothing outside .agents/tasks/task-project-folders/.",
+    "Do not run npm install unless something fails for a missing module (node_modules is present).",
+    "Run `npm run typecheck`.",
+    "Run `npm test` with a timeout of at least 600000 ms and record the number of passing tests.",
+    "Run `npm run build`, then `node scripts/e2e.mjs /tmp/sc-e2e-folders-baseline`.",
+    "Record the results (counts, duration, any pre-existing failure) in this file's findings. Change no source files."
+  ],
+  "acceptance_criteria": [
+    "typecheck, npm test, npm run build and the e2e run each pass, or a pre-existing failure is recorded with its output",
+    "No source file is modified"
+  ],
+  "verification": [
+    "npm run typecheck",
+    "npm test",
+    "npm run build",
+    "node scripts/e2e.mjs /tmp/sc-e2e-folders-baseline"
+  ],
+  "blocked_reason": null,
+  "findings": "Baseline on untouched HEAD 25e6a53 (Node 24.15.0, npm 11.12.1, no npm install needed). All checks passed, no pre-existing failures.\n- npm run typecheck: exit 0.\n- npm test: 102 tests, 102 pass, 0 fail, 0 skipped, 251.7 s. The two 'digital employee <id>: skipped, Expected property name ...' log lines are expected: test/employee.test.ts:778-781 writes a broken record on purpose.\n- npm run build: exit 0.\n- node scripts/e2e.mjs /tmp/sc-e2e-folders-baseline: all steps passed, exit 0, 71 s, 51 screenshots (usable as before images).\n- After the runs, git status shows only .agents/tasks/task-project-folders/. No source file changed, nothing committed.\n- The installed Super Claude.app (PID 10505) kept running; no dev or mock processes were left behind.\nNote for later features: scripts/e2e.mjs:499-501 clicks the LAST '.ws-head .ws-actions button' on the page and expects its menu to contain 'Refresh sessions', so changes to the sidebar project row (or extra projects added before that step) must keep this working."
+}

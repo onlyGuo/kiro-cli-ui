@@ -11,7 +11,7 @@
 import { spawn } from 'node:child_process'
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, isAbsolute, join } from 'node:path'
 import { createInterface } from 'node:readline'
 
 const args = process.argv.slice(2)
@@ -187,6 +187,10 @@ function acp() {
   }
   // mcpServers each session was opened with in this process.
   const mcpServers = new Map()
+  // The folders each session was opened with in this process, its cwd first.
+  const live = new Map()
+  /** The folder a session's tools work in: the cwd it was last opened with. */
+  const workDir = (id) => live.get(id)?.[0] || session(id).cwd
   // What the client declared in initialize; like kiro-cli, some requests are
   // only sent to clients that say they handle them.
   let clientKiro = {}
@@ -305,6 +309,7 @@ function acp() {
 
   async function turn(id, prompt, signal) {
     const s = session(id)
+    const cwd = workDir(id)
     const userText = prompt.filter((b) => b.type === 'text').map((b) => b.text).join('\n')
     const userMsgId = `m${Date.now()}`
     update(id, { sessionUpdate: 'cursor_update', cursorId: `cur-${userMsgId}`, anchor: { type: 'user_message', messageId: userMsgId, position: 'before' } })
@@ -334,7 +339,7 @@ function acp() {
       ]
     })
     const readId = `tc-${Date.now()}-r`
-    update(id, { sessionUpdate: 'tool_call', toolCallId: readId, title: 'Reading README.md', kind: 'read', status: 'in_progress', locations: [{ path: `${s.cwd}/README.md` }] })
+    update(id, { sessionUpdate: 'tool_call', toolCallId: readId, title: 'Reading README.md', kind: 'read', status: 'in_progress', locations: [{ path: `${cwd}/README.md` }] })
     await sleep(300)
     update(id, {
       sessionUpdate: 'tool_call_update',
@@ -354,7 +359,7 @@ function acp() {
     const editId = `tc-${Date.now()}-e`
     const diff = {
       type: 'diff',
-      path: `${s.cwd}/src/hello.ts`,
+      path: `${cwd}/src/hello.ts`,
       oldText: "export function hello(name: string) {\n  return 'Hello ' + name\n}\n",
       newText: "export function hello(name: string): string {\n  return `Hello, ${name}!`\n}\n"
     }
@@ -367,7 +372,7 @@ function acp() {
         { optionId: 'always-accept', name: 'Always allow', kind: 'allow_always' },
         { optionId: 'reject', name: 'Deny', kind: 'reject_once' }
       ],
-      _meta: { kiro: { consent: { capability: 'fs_write', resource: diff.path, triggeringResource: diff.path, workspaceRoot: s.cwd, persistableConsent: true } } }
+      _meta: { kiro: { consent: { capability: 'fs_write', resource: diff.path, triggeringResource: diff.path, workspaceRoot: cwd, persistableConsent: true } } }
     })
     check()
     const allowed = res?.outcome?.outcome === 'selected' && String(res.outcome.optionId).includes('accept')
@@ -423,8 +428,9 @@ function acp() {
   // NO_FINISH leaves a one-time task unfinished, ARCHIVE moves inbox files away,
   // SIGNIN asks to open a sign-in page if the client declared it can, CUT_OFF
   // hits the request limit until told so, ALWAYS_CUT_OFF the token limit every
-  // time, ANNOTATE edits the inbox files it was woken for. A continuous worker
-  // finishes once the file named by an end condition "<path> exists" is there.
+  // time, ANNOTATE edits the inbox files it was woken for, DEAF_WORK finishes
+  // its turn despite a cancel. A continuous worker finishes once the file named
+  // by an end condition "<path> exists" is there.
 
   /** The stop reason of a worker turn that hits one of kiro-cli's limits. */
   const limitHit = (said) =>
@@ -438,7 +444,7 @@ function acp() {
     const heard = []
     // Cancel and steered messages take effect between steps.
     const check = () => {
-      if (signal.cancelled) throw new Error('cancelled')
+      if (signal.cancelled && !(role === 'worker' && said.includes('DEAF_WORK'))) throw new Error('cancelled')
       for (const m of steers.get(id) || []) {
         update(id, { sessionUpdate: 'session_info_update', _meta: { kiro: { kind: 'steering_injected', messageId: m.messageId, content: m.content } } })
         heard.push(m.content)
@@ -533,6 +539,17 @@ function acp() {
       const why = res?._meta?.kiro?.rejectionReason
       return `Shell: ${chosen}.${why ? ` Reason: ${why}` : ''}`
     }
+    // READ_FILE <path> asks to read it, and reports the answer. Nothing is read.
+    const read = /^READ_FILE (.+)$/.exec(msg)?.[1]
+    if (read) {
+      const res = await ask('session/request_permission', {
+        sessionId: id,
+        toolCall: { toolCallId: `tc-${Date.now()}-f`, title: `Read ${read}`, status: 'pending' },
+        options: PERMISSION_OPTIONS,
+        _meta: { kiro: { consent: { capability: 'fs_read', resource: read, persistableConsent: true } } }
+      })
+      return `Read: ${res?.outcome?.outcome === 'selected' ? res.outcome.optionId : 'none'}.`
+    }
     if (/continuous|持续/i.test(msg)) {
       const everySeconds = Number(/every (\d+)/i.exec(msg)?.[1] || 60)
       return card(
@@ -550,7 +567,7 @@ function acp() {
   }
 
   async function employeeWorker(id, said, client, check, heard) {
-    const s = session(id)
+    const cwd = workDir(id)
     const reason = /^You were woken because: (.*)$/m.exec(said)?.[1] || (/^You were paused/m.test(said) ? 'resumed' : 'continued')
     const mode = /^Mode: (\w+)$/m.exec(said)?.[1]
     const block = /\[New instructions from the user\]\n([\s\S]*?)(\n\n|$)/.exec(said)?.[1] || ''
@@ -567,7 +584,7 @@ function acp() {
     }
 
     const write = said.includes('WRITE_REPORT')
-    const path = join(s.cwd, write ? join('inbox', 'report.md') : 'notes.txt')
+    const path = join(cwd, write ? join('inbox', 'report.md') : 'notes.txt')
     const toolCallId = `tc-${Date.now()}-w`
     const title = write ? 'Write inbox/report.md' : 'Update notes.txt'
     update(id, { sessionUpdate: 'tool_call', toolCallId, title, kind: 'edit', status: 'pending', locations: [{ path }] })
@@ -575,7 +592,7 @@ function acp() {
       sessionId: id,
       toolCall: { toolCallId, title, status: 'pending' },
       options: PERMISSION_OPTIONS,
-      _meta: { kiro: { consent: { capability: 'fs_write', resource: path, workspaceRoot: s.cwd, persistableConsent: true } } }
+      _meta: { kiro: { consent: { capability: 'fs_write', resource: path, workspaceRoot: cwd, persistableConsent: true } } }
     })
     check()
     const chosen = res?.outcome?.outcome === 'selected' ? res.outcome.optionId : 'none'
@@ -590,8 +607,8 @@ function acp() {
       // Like `mv` in a shell: the tool call reports no paths.
       const moveId = `tc-${Date.now()}-m`
       update(id, { sessionUpdate: 'tool_call', toolCallId: moveId, title: 'mv inbox/* done/', kind: 'execute', status: 'in_progress' })
-      mkdirSync(join(s.cwd, 'done'), { recursive: true })
-      for (const f of readdirSync(join(s.cwd, 'inbox'))) renameSync(join(s.cwd, 'inbox', f), join(s.cwd, 'done', f))
+      mkdirSync(join(cwd, 'done'), { recursive: true })
+      for (const f of readdirSync(join(cwd, 'inbox'))) renameSync(join(cwd, 'inbox', f), join(cwd, 'done', f))
       update(id, { sessionUpdate: 'tool_call_update', toolCallId: moveId, status: 'completed' })
     }
 
@@ -599,8 +616,8 @@ function acp() {
       // Edits in place each file it was woken for.
       for (const [, f] of reason.matchAll(/(?:added|modified) (inbox\/[\w.-]+)/g)) {
         const editId = `tc-${Date.now()}-n`
-        update(id, { sessionUpdate: 'tool_call', toolCallId: editId, title: `Edit ${f}`, kind: 'edit', status: 'in_progress', locations: [{ path: join(s.cwd, f) }] })
-        appendFileSync(join(s.cwd, f), 'seen\n')
+        update(id, { sessionUpdate: 'tool_call', toolCallId: editId, title: `Edit ${f}`, kind: 'edit', status: 'in_progress', locations: [{ path: join(cwd, f) }] })
+        appendFileSync(join(cwd, f), 'seen\n')
         update(id, { sessionUpdate: 'tool_call_update', toolCallId: editId, status: 'completed' })
       }
     }
@@ -624,14 +641,36 @@ function acp() {
     }
     if (mode === 'once' && !said.includes('NO_FINISH') && !limitHit(said) && (await client.tools()).includes('finish_task')) await client.call('finish_task', { summary: `Handled: ${reason}` })
     const endFile = /^End the watch when: (\S+) exists$/m.exec(said)?.[1]
-    if (endFile && existsSync(join(s.cwd, endFile)) && (await client.tools()).includes('finish_task')) await client.call('finish_task', { summary: `Ended: ${endFile} exists` })
+    if (endFile && existsSync(join(cwd, endFile)) && (await client.tools()).includes('finish_task')) await client.call('finish_task', { summary: `Ended: ${endFile} exists` })
     update(id, { sessionUpdate: 'plan', entries: [{ content: 'Handle the wake', priority: 'medium', status: 'completed' }] })
     return `Woken: ${reason}.\nInstructions: ${told.join('; ') || 'none'}.\nApproval: ${chosen}.`
   }
 
-  const newSession = (cwd, from) => {
+  /** cwd and additionalDirectories of session/new, load and fork. */
+  const foldersOf = (p) => {
+    const extra = p.additionalDirectories || []
+    const rel = extra.findIndex((d) => !isAbsolute(d))
+    // The error of kiro-cli 3.14. A folder that does not exist is taken as it is.
+    if (rel >= 0) throw { code: -32602, message: `additionalDirectories[${rel}] must be an absolute path: ${extra[rel]}` }
+    return [p.cwd, ...extra]
+  }
+
+  // Like kiro-cli, a session takes on the folders it runs in once a message is
+  // written to it, and session/list finds it under any of them.
+  const attach = (id) => {
+    const s = session(id)
+    if (!s) return
+    const known = [s.cwd, ...(s.additionalDirectories || [])]
+    const added = (live.get(id) || []).filter((d) => !known.includes(d))
+    if (!added.length) return
+    s.additionalDirectories = [...(s.additionalDirectories || []), ...added]
+    save(id)
+  }
+
+  const newSession = ([cwd, ...extra], from) => {
     const id = `sess-${Math.random().toString(36).slice(2, 10)}`
-    sessions[id] = { cwd, title: from ? `${from.title || 'chat'} (fork)` : null, history: from ? [...from.history] : [], model: 'auto', effort: 'medium', mode: 'vibe', ctx: 3, opts: { memoryReflection: 'off', autopilot: 'off', sessionToolsMessaging: 'off', contentCollection: 'enabled' }, updatedAt: new Date().toISOString() }
+    sessions[id] = { cwd, ...(extra.length ? { additionalDirectories: extra } : {}), title: from ? `${from.title || 'chat'} (fork)` : null, history: from ? [...from.history] : [], model: 'auto', effort: 'medium', mode: 'vibe', ctx: 3, opts: { memoryReflection: 'off', autopilot: 'off', sessionToolsMessaging: 'off', contentCollection: 'enabled' }, updatedAt: new Date().toISOString() }
+    live.set(id, [cwd, ...extra])
     save(id)
     return id
   }
@@ -658,7 +697,7 @@ function acp() {
     },
     'session/new': (p) => {
       if (process.env.MOCK_SIGNED_OUT) throw { code: -32000, message: 'Authentication required' }
-      const id = newSession(p.cwd)
+      const id = newSession(foldersOf(p))
       mcpServers.set(id, p.mcpServers || [])
       setTimeout(() => announce(id), 30)
       return { sessionId: id, modes: modes(), configOptions: config(sessions[id]) }
@@ -667,13 +706,15 @@ function acp() {
       sessions: readdirSync(SESSIONS_DIR)
         .filter((f) => f.endsWith('.json'))
         .map((f) => [f.slice(0, -5), reload(f.slice(0, -5))])
-        .filter(([, s]) => s && (!p?.cwd || s.cwd === p.cwd))
-        .map(([sessionId, s]) => ({ sessionId, cwd: s.cwd, title: s.title, updatedAt: s.updatedAt }))
+        .filter(([, s]) => s && (!p?.cwd || s.cwd === p.cwd || s.additionalDirectories?.includes(p.cwd)))
+        .map(([sessionId, s]) => ({ sessionId, cwd: s.cwd, ...(s.additionalDirectories ? { additionalDirectories: s.additionalDirectories } : {}), title: s.title, updatedAt: s.updatedAt }))
     }),
     'session/load': async (p) => {
+      const folders = foldersOf(p)
       const s = reload(p.sessionId)
       if (!s) throw { code: -32602, message: 'Unknown session' }
       mcpServers.set(p.sessionId, p.mcpServers || [])
+      live.set(p.sessionId, folders)
       for (const h of s.history) {
         if (h.role === 'user') {
           update(p.sessionId, { sessionUpdate: 'cursor_update', cursorId: `cur-${h.messageId}`, anchor: { type: 'user_message', messageId: h.messageId, position: 'before' } })
@@ -699,7 +740,7 @@ function acp() {
       }
       if (!from) refuse(`Parent session "${p.sessionId}" not found`)
       if (!from.history.length) refuse('No effective messages to fork from')
-      const id = newSession(p.cwd, from)
+      const id = newSession(foldersOf(p), from)
       const { title, modeId } = p._meta?.kiro || {}
       if (title) sessions[id].title = title
       sessions[id].mode = modeId || from.mode
@@ -739,6 +780,7 @@ function acp() {
       return { configOptions: config(s) }
     },
     'session/prompt': async (p) => {
+      attach(p.sessionId)
       const signal = { cancelled: false }
       running.set(p.sessionId, signal)
       // Tests read the prompts the app sent from here.

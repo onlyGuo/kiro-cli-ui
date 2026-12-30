@@ -1,0 +1,25 @@
+{
+  "task_id": "task-project-folders",
+  "task_description": "Sidebar workspace projects: allow changing a project's path and adding several folders to one project that the agent can read and write in (user request: 再完善一下，工作区的项目允许更改路径，允许添加多个路径。)",
+  "status": "completed",
+  "feature_order": ["FEAT-001", "FEAT-002", "FEAT-003"],
+  "blocked_reason": null,
+  "verification": {
+    "build": "pass",
+    "tests": "pass",
+    "test_quality": "pass",
+    "summary": "Final tree (after the review fixes): npm run typecheck 0, npm run build 0 and node scripts/e2e.mjs all steps passed (re-run by the planner), npm test 129/129 (run by the coder and again by the v3 reviewer; no source file changed afterwards). New tests drive the real engine and pure functions, and the coder saw them fail with parts of the change removed. Real kiro-cli 3.14.0: free calls only, no session/prompt, so no real model turn has run in a multi-folder project."
+  },
+  "review": {
+    "passes": 3,
+    "final_verdict": "APPROVED",
+    "final_review": "2026-12-29-135346-review.md",
+    "open_minor_issues": [
+      "Removing an extra folder does not cut off a digital employee's running round or side-chat reply; they keep access until they end.",
+      "Switching to another existing folder while a round finishes before the cancel lands can cause one extra paid wake (patch: /tmp/sc-review3-probe.nkMPHv/switch-run.patch).",
+      "Renaming or disconnecting an extra folder that holds a watched path reports its files as removed.",
+      "If the old main folder is deleted or disconnected, choosing another folder is treated as a rename; README does not say so.",
+      "No tests for the first three."
+    ]
+  }
+}

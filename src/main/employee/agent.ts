@@ -3,7 +3,7 @@
 // AgentPort; tests plug in their own.
 
 import { realpathSync } from 'node:fs'
-import { basename, dirname, join, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, sep } from 'node:path'
 import { MCP_SERVER_NAME } from '../../shared/employee.ts'
 import type { AcpEvent, ConnectOptions, RpcError, RpcResult } from '../../shared/ipc.ts'
 import { resolvePath } from './triggers.ts'
@@ -31,16 +31,17 @@ export type PermissionResult = {
 const AUTOMATIC = 'The user was not asked: the Super Claude app refused this call automatically'
 const SAFETY_REFUSAL = `${AUTOMATIC} because a kiro-cli safety check flagged it. Do not retry it. Act only on the specific files or resources the task needs, or tell the user what you wanted to run so they can do it themselves.`
 const UNTRUSTED_REFUSAL = `${AUTOMATIC} because the workspace is marked untrusted, which makes this session read-only: it may read files inside the workspace and use the digital-employee tools. Do not retry it. Tell the user if the request needs a trusted workspace.`
+const RELATIVE_REFUSAL = `${AUTOMATIC} because the workspace is marked untrusted, which makes this session read-only, and with several project folders a relative path cannot be checked. To read a file in one of them, use its absolute path.`
 
 /**
  * Answers an approval request nobody will see. A digital employee's requests are
  * all approved, except the ones kiro-cli's safety checks flag. `readOnlyIn` is
- * the workspace of a session that may only read, because it is untrusted. Only
- * one-off options are ever chosen: an "always" option would write rules into the
- * user's permissions.yaml. kiro-cli also asks questions and confirms safety
- * blocks this way.
+ * the folder or folders (the main one first) of a session that may only read,
+ * because its workspace is untrusted. Only one-off options are ever chosen: an
+ * "always" option would write rules into the user's permissions.yaml. kiro-cli
+ * also asks questions and confirms safety blocks this way.
  */
-export function choosePermission(params: any, readOnlyIn?: string): PermissionResult {
+export function choosePermission(params: any, readOnlyIn?: string | string[]): PermissionResult {
   const options: any[] = Array.isArray(params?.options) ? params.options : []
   const meta = params?._meta?.kiro ?? {}
   const consent = meta.consent ?? {}
@@ -52,12 +53,14 @@ export function choosePermission(params: any, readOnlyIn?: string): PermissionRe
     meta.askKind === 'safety_override' ||
     String(params?.toolCall?.toolCallId ?? '').startsWith('safety-override-') ||
     (consent.persistableConsent === false && String(consent.persistableConsentReason ?? '').startsWith('This command deletes '))
-  // A read-only session keeps this app's tools and reading inside the workspace.
+  // A read-only session keeps this app's tools and reading inside its folders.
+  const folders = readOnlyIn === undefined ? undefined : [readOnlyIn].flat()
   const permitted =
-    readOnlyIn === undefined ||
+    !folders ||
     meta.mcpTool?.identity?.serverName === MCP_SERVER_NAME ||
-    (consent.capability === 'fs_read' && insideFolder(readOnlyIn, consent.resource))
-  const refusal = dangerous ? SAFETY_REFUSAL : permitted ? undefined : UNTRUSTED_REFUSAL
+    (consent.capability === 'fs_read' && insideFolders(folders, consent.resource))
+  const relative = !!folders && folders.length > 1 && consent.capability === 'fs_read' && typeof consent.resource === 'string' && !isAbsolute(consent.resource)
+  const refusal = dangerous ? SAFETY_REFUSAL : permitted ? undefined : relative ? RELATIVE_REFUSAL : UNTRUSTED_REFUSAL
   const option = options.find((o) => o?.kind === (refusal ? 'reject_once' : 'allow_once'))
   if (typeof option?.optionId !== 'string') return { outcome: { outcome: 'cancelled' } }
   const outcome = { outcome: 'selected' as const, optionId: option.optionId }
@@ -65,7 +68,7 @@ export function choosePermission(params: any, readOnlyIn?: string): PermissionRe
 }
 
 /** The real path of what exists, with the rest appended. */
-function realPath(p: string): string {
+export function realPath(p: string): string {
   try {
     return realpathSync.native(p)
   } catch {
@@ -74,14 +77,22 @@ function realPath(p: string): string {
   }
 }
 
-/** Whether a read stays inside the folder once symlinks are followed. */
-function insideFolder(folder: string, resource: unknown): boolean {
+/**
+ * Whether a read stays inside one of the folders (the first is the session's
+ * cwd) once symlinks are followed. With several folders a relative path is
+ * refused: kiro-cli reads '<folder name>/x' in the folder of that name, so
+ * resolving it against the cwd could judge the wrong file.
+ */
+function insideFolders(folders: string[], resource: unknown): boolean {
   // ".." is refused: after a symlink the OS takes it further out than it reads.
   if (typeof resource !== 'string' || !resource || resource.split(/[\\/]/).includes('..')) return false
+  if (folders.length > 1 && !isAbsolute(resource)) return false
   // A whole folder is asked for as "<folder>/**".
-  const target = realPath(resolvePath(folder, resource.replace(/\/\*\*$/, '') || '/'))
-  const root = realPath(resolvePath(folder, '.'))
-  return target === root || target.startsWith(root.endsWith(sep) ? root : root + sep)
+  const target = realPath(resolvePath(folders[0], resource.replace(/\/\*\*$/, '') || '/'))
+  return folders.some((folder) => {
+    const root = realPath(resolvePath(folder, '.'))
+    return target === root || target.startsWith(root.endsWith(sep) ? root : root + sep)
+  })
 }
 
 export class AgentError extends Error {

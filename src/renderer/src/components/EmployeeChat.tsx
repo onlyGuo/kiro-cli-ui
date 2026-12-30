@@ -1,4 +1,4 @@
-import { AlertTriangle, ArrowUp, ArrowRightLeft, CheckCircle2, CircleHelp, FileText, History, Info, Square, XCircle } from 'lucide-react'
+import { AlertTriangle, ArrowUp, ArrowRightLeft, CheckCircle2, CircleHelp, FileText, FolderInput, History, Info, Square, XCircle } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import type { ChatEntry, Employee } from '../../../shared/employee'
 import { engineText, loadChat, sendToEmployee, stopReply, watchLine, type SystemEntry } from '../lib/employees'
@@ -98,6 +98,24 @@ function System({ entry }: { entry: SystemEntry }) {
       return (
         <Line icon={<AlertTriangle size={12} />} tone="warn full">
           {watchLine(entry.text ?? '', t)}
+        </Line>
+      )
+    case 'moved':
+      return (
+        <Line icon={<FolderInput size={12} />} tone="full">
+          {t('Project folder changed to {path}', { path: entry.text ?? '' })}
+        </Line>
+      )
+    case 'left-out':
+      return (
+        <Line icon={<AlertTriangle size={12} />} tone="warn full">
+          {t('The folder {path} does not exist, so the task goes on without it.', { path: entry.text ?? '' })}
+        </Line>
+      )
+    case 'old-path':
+      return (
+        <Line icon={<AlertTriangle size={12} />} tone="warn full">
+          {t('The check script still names the old folder {path}. If it should look in the new one, ask for a new task card.', { path: entry.text ?? '' })}
         </Line>
       )
     case 'error':

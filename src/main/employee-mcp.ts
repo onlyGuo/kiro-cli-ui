@@ -51,7 +51,7 @@ const frontTools: Tool[] = [
           properties: {
             type: { type: 'string', enum: ['interval', 'files', 'script'] },
             everySeconds: { type: 'integer', minimum: minSeconds, maximum: MAX_EVERY_SECONDS },
-            paths: { type: 'array', items: { type: 'string' }, description: 'files: files or folders to watch, relative to the workspace or starting with ~/' },
+            paths: { type: 'array', items: { type: 'string' }, description: 'files: files or folders to watch, relative to the workspace, starting with ~/, or absolute (for the project’s other folders)' },
             script: { type: 'string', description: 'script: POSIX sh check script; print a reason to wake, print nothing to stay asleep' }
           },
           required: ['type', 'everySeconds']

@@ -41,7 +41,11 @@ const EXTRA = [
   'That session has no messages to inherit yet',
   'That session no longer exists',
   'This kiro-cli cannot copy sessions, so a digital employee cannot continue from one',
-  'Copying the session took too long'
+  'Copying the session took too long',
+  // Why a project's folder could not be changed, translated when shown.
+  'Choose an existing folder',
+  'Unknown project',
+  'Another project already uses that folder'
 ]
 
 function files(dir: string): string[] {

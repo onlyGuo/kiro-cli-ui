@@ -39,7 +39,8 @@ export type WakeOutcome = 'running' | 'ok' | 'finished' | 'asked' | 'paused' | '
 /** A watched path the file trigger cannot see all of, which would look like no change. */
 export interface WatchProblem {
   path: string
-  problem: 'missing' | 'unreadable' | 'too-large'
+  /** 'no-folder': the project folder itself does not exist, so nothing is checked or run. */
+  problem: 'missing' | 'unreadable' | 'too-large' | 'no-folder'
 }
 
 /** A message from the user for the worker, kept until a turn has handled it. */
@@ -137,6 +138,9 @@ export type SystemCode =
   | 'error'
   | 'signin'
   | 'watch'
+  | 'moved'
+  | 'left-out'
+  | 'old-path'
 
 /**
  * A line in the side chat. System lines carry a code; their text is agent or
@@ -146,7 +150,10 @@ export type SystemCode =
  * translates. For 'signin' it names what needs a sign-in; for 'watch' it is
  * '<problem>:<path>'; for 'inherited' it is the source session's title; for
  * 'interrupted' (a reply that was stopped) it is 'untrusted' when the workspace
- * losing its trust stopped it.
+ * losing its trust stopped it; for 'moved' (the project changed its main
+ * folder) it is the new folder; for 'left-out' it is an extra folder of the
+ * project that does not exist; for 'old-path' it is the old main folder, which
+ * the check script still names.
  */
 export type ChatEntry = { id: string; at: number } & (
   | { role: 'user'; text: string }
